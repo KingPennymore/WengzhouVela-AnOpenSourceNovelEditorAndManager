@@ -51,4 +51,12 @@ def prepareEditor = tasks.register('prepareEditor', Exec) {
     inputs.file '../APACHE-2.0.txt'
     outputs.dir 'src/main/assets/web'
 }
-tasks.named('preBuild').configure { dependsOn prepareEditor }
+def compatLayer = tasks.register('compatLayer', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'node', 'scripts/compat-post.mjs'
+    inputs.dir 'src/main/assets/web'
+    inputs.files '../../scripts/compat-post.mjs', '../../scripts/css-compat.mjs', '../../web/compat/polyfills.js', '../../web/compat/boot-guard.js'
+    outputs.upToDateWhen { false }
+    mustRunAfter prepareEditor
+}
+tasks.named('preBuild').configure { dependsOn prepareEditor, compatLayer }
