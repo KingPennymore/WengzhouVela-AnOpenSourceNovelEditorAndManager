@@ -38,6 +38,8 @@ dependencies {
 def prepareEditor = tasks.register('prepareEditor', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'node', 'scripts/build-android.mjs', '--assets-only'
+    // 安卓端默认按 Chromium 88 产出前端，覆盖停留在旧系统 WebView 的低版本设备。
+    environment 'VELA_WEB_TARGET', System.getenv('VELA_WEB_TARGET') ?: 'chrome88'
     inputs.property 'velaBuildFlavor', System.getenv('VELA_BUILD_FLAVOR') ?: 'full'
     inputs.dir '../../web'
     inputs.dir '../../vendor/acode-writer/src'
