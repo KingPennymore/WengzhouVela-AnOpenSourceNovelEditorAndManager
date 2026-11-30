@@ -8,6 +8,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/WenzhouTheme"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:fullBackupContent="false"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"

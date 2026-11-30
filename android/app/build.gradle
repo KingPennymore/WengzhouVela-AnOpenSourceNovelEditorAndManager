@@ -9,7 +9,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode 1090909
-        versionName '0.9.9.9-android.1'
+        versionName '0.9.9.9-android.1-compat'
         testInstrumentationRunner 'me.wenzhou.write.PortInstrumentation'
     }
     buildTypes {
@@ -45,7 +45,7 @@ def prepareEditor = tasks.register('prepareEditor', Exec) {
     inputs.dir '../../vendor/wasmtex'
     inputs.dir '../../vendor/jieba'
     inputs.dir '../../components'
-    inputs.files '../../windows/git-host.mjs', '../../package.json', '../../package-lock.json', '../../scripts/build-android.mjs', '../../scripts/build.mjs', '../../scripts/tex-assets.mjs', '../../scripts/frontend-state.mjs', '../../scripts/build-guide.mjs', '../../scripts/package-ebook-component.mjs', '../../docs/USER-GUIDE.md', '../../vendor/acode/LICENSE', '../../vendor/acode-writer/LICENSE'
+    inputs.files '../../windows/git-host.mjs', '../../package.json', '../../package-lock.json', '../../scripts/build-android.mjs', '../../scripts/build.mjs', '../../scripts/css-compat.mjs', '../../scripts/tex-assets.mjs', '../../scripts/frontend-state.mjs', '../../scripts/build-guide.mjs', '../../scripts/package-ebook-component.mjs', '../../docs/USER-GUIDE.md', '../../vendor/acode/LICENSE', '../../vendor/acode-writer/LICENSE'
     inputs.file '../APACHE-2.0.txt'
     outputs.dir 'src/main/assets/web'
 }
