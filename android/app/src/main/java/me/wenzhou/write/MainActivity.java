@@ -49,6 +49,10 @@ public final class MainActivity extends Activity {
     private Insets systemInsets = Insets.NONE;
     private final java.util.List<android.graphics.Rect> cutouts = new java.util.ArrayList<>();
     private boolean keyboardVisible, pageReady, pageVisible;
+    /** 低版本安卓兼容：Chromium 88 是文舟完整界面（:is()、inset、flex gap）能正常排版的下限。 */
+    private static final int MIN_WEBVIEW = 88;
+    private String webViewVersion = "";
+    private int webViewMajor;
     private String pickerId, pickerOperation;
     private JSONObject pickerData;
 
@@ -102,6 +106,9 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportZoom(false); settings.setBuiltInZoomControls(false); settings.setDisplayZoomControls(false);
         settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setDatabaseEnabled(true);
+        // Android 10 起系统会强制深色改写网页配色；文舟自己管理主题，这里显式关掉，避免旧机型上配色错乱。
+        if (Build.VERSION.SDK_INT >= 29) settings.setForceDark(WebSettings.FORCE_DARK_OFF);
         web.setOnGenericMotionListener((view, event) -> { float factor = TextZoom.factor(event); if (factor == 1) return false; web.evaluateJavascript("window.wenzhouNativeScale&&window.wenzhouNativeScale(" + factor + ")", null); return true; });
         web.setBackgroundColor(launch);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -149,13 +156,13 @@ public final class MainActivity extends Activity {
         });
         publishEnvironment(); ViewCompat.requestApplyInsets(root);
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
-        web.loadUrl(PAGE);
         android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
         if (provider != null) {
-            try {
-                if (Integer.parseInt(provider.versionName.split("\\.")[0]) < 105) new AlertDialog.Builder(this).setTitle("请更新系统 WebView").setMessage("文舟需要 Chromium 105 或更新版本的 Android System WebView。").setPositiveButton("确定", (dialog, which) -> {}).show();
-            } catch (NumberFormatException ignored) { }
+            if (provider.versionName != null) webViewVersion = provider.versionName;
+            try { webViewMajor = Integer.parseInt(webViewVersion.split("\\.")[0]); } catch (NumberFormatException ignored) { }
         }
+        web.loadUrl(PAGE);
+        if (webViewMajor > 0 && webViewMajor < MIN_WEBVIEW) showWebViewWarning();
     }
     private static WebResourceResponse blocked() { return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0])); }
     private WebResourceResponse embeddedHtml(Uri uri) {
@@ -202,6 +209,7 @@ public final class MainActivity extends Activity {
                 .put("right", rect.right / density).put("bottom", rect.bottom / density));
         } catch (org.json.JSONException impossible) { return; }
         try { environment = new JSONObject().put("platform", "android").put("version", versionName()).put("credentialStore", "Android Keystore")
+            .put("webView", webViewVersion).put("webViewMajor", webViewMajor)
             .put("cutouts", cutoutRects)
             .put("dark", dark).put("top", systemInsets.top / density).put("bottom", keyboardVisible ? 0 : systemInsets.bottom / density)
             .put("left", systemInsets.left / density).put("right", systemInsets.right / density).toString(); }
@@ -225,6 +233,31 @@ public final class MainActivity extends Activity {
         launchDark = "dark".equals(theme) || !"light".equals(theme) && system;
         return veiled(color(saved.getString(launchDark ? "night" : "light", null), launchDark ? DARK : LIGHT), launchDark);
     }
+    private void showWebViewWarning() {
+        new AlertDialog.Builder(this)
+            .setTitle("系统 WebView 版本偏低")
+            .setMessage("当前 " + (webViewVersion.isEmpty() ? "未知版本" : webViewVersion) + "。文舟的完整界面需要 Chromium " + MIN_WEBVIEW + " 或更新版本的 Android System WebView，旧内核下可能排版错位或功能缺失。\n\n请先在应用商店更新「Android System WebView」或 Chrome，再重新打开文舟。")
+            .setPositiveButton("仍然打开", (dialog, which) -> { })
+            .setNeutralButton("去更新", (dialog, which) -> openWebViewUpdate())
+            .setNegativeButton("退出", (dialog, which) -> finish())
+            .show();
+    }
+
+    private void openWebViewUpdate() {
+        Intent[] candidates = {
+            new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview")),
+            new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.android.chrome")),
+            new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")),
+            new Intent("android.settings.WEBVIEW_SETTINGS")
+        };
+        for (Intent intent : candidates) {
+            try {
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) { }
+        }
+    }
+
     private void showPage() {
         if (pageVisible) return;
         pageVisible = true; root.invalidate();
