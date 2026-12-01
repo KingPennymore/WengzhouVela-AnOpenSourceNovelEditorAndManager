@@ -116,13 +116,19 @@ export class DocumentService{
     }
     for(const doc of workspace.documents)if(this.dirty.has(doc.id))this.snapshot(doc);
     this.trimHistory();
-    return {workspace,versions:new Map(workspace.documents.map(doc=>[doc.id,{doc,revision:doc.revision||0,text:doc.text}]))};
+    const versions=new Map();
+    for(const doc of workspace.documents)if(this.dirty.has(doc.id)||!this.baselines.has(doc.id))versions.set(doc.id,{doc,revision:doc.revision||0,text:doc.text});
+    return {workspace,versions};
   }
   acceptSave({workspace,versions}){
     if(workspace!==this.workspace())return false;
     for(const doc of workspace.documents){
       const version=versions.get(doc.id);
-      if(doc===version?.doc&&(doc.revision||0)===version.revision&&doc.text===version.text){
+      if(!version){
+        if(!this.dirty.has(doc.id))this.saved.set(doc.id,doc.revision||0);
+        continue;
+      }
+      if(doc===version.doc&&(doc.revision||0)===version.revision&&doc.text===version.text){
         this.saved.set(doc.id,version.revision);
         this.baselines.set(doc.id,version.text);
         this.dirty.delete(doc.id);
@@ -138,12 +144,12 @@ export class DocumentService{
   }
   save(){
     const prepared=this.prepareSave();
-    this.write(prepared.workspace);
+    this.write(prepared.workspace,new Set(this.dirty));
     return this.acceptSave(prepared);
   }
   async saveAsync(write){
     const prepared=this.prepareSave();
-    if(await write(prepared.workspace)===false)return false;
+    if(await write(prepared.workspace,new Set(this.dirty))===false)return false;
     return this.acceptSave(prepared);
   }
   trimHistory(){
