@@ -15167,3 +15167,21 @@
   .chapter-tidy-actions { margin-top:auto;justify-content:stretch; }
   .chapter-tidy-actions button { flex:1; }
 }
+
+/* 本章梗概：列表里只露一行，编辑在独立弹窗，正文 TXT 不变。 */
+.chapter > span:last-child { flex:1;min-width:0;overflow:hidden; }
+.chapter .chapter-summary {
+  overflow:hidden;
+  color:var(--muted);
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  opacity:.92;
+}
+.chapter-summary-editor { display:flex;flex-direction:column;gap:var(--space-2);min-width:0; }
+.chapter-summary-heading { margin:0;overflow:hidden;color:var(--muted);font-size:var(--text-xs);text-overflow:ellipsis;white-space:nowrap; }
+.chapter-summary-field { display:flex;flex-direction:column;gap:var(--space-2);font-size:var(--text-xs); }
+.chapter-summary-field textarea { min-height:150px;resize:vertical;line-height:1.7; }
+.chapter-summary-meta { display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-2);color:var(--muted);font-size:var(--text-xs); }
+.chapter-summary-meta small { font-size:inherit;line-height:1.5; }
+#chapter-summary-count { flex:none;font-variant-numeric:tabular-nums; }
+#chapter-summary-clear { align-self:flex-start;color:var(--muted); }

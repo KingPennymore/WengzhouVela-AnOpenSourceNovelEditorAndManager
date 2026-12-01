@@ -56,12 +56,13 @@ import {SidebarLayout} from './sidebars.mjs';
 import {reconcilePanel,textInfoCache} from './document-panels.mjs';
 import {mountStatusLine} from './status-line.mjs';
 import {UIShell} from './ui-shell.mjs';
-import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate} from './vela.mjs';
+import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate,chapterSummaries,setChapterSummary} from './vela.mjs';
 import {completionExtensions} from './completion.mjs';
 import {syncTextEqual} from './vela-sync.mjs';
 import {initI18n,setLanguage,t,say} from './i18n.mjs';
 import {mountTextImage} from './text-image.mjs';
 import {mountChapterTidy,mapChapterFormats} from './chapter-tidy.mjs';
+import {chapterKeys,summaryText,sanitizeChapterSummary,MAX_CHAPTER_SUMMARY} from './chapter-notes.mjs';
 import {fullWidthIndent,paragraphNewline} from './indent.mjs';
 import {ProjectService} from './project-service.mjs';
 import {projectBackend} from './project-backend.mjs';
@@ -224,7 +225,7 @@ for(const [location,parent,label] of [['library-sidebar',$('#library'),'插件�
   parent.append(root);
   pluginRoots[location+'-panels']=root;
 }
-const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','tidy-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
+const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','tidy-chapter','summary-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
   const element=document.getElementById(id);
   return element?.getAttribute('aria-label')||element?.title||element?.textContent.trim()||id;
 }}])));
@@ -387,14 +388,21 @@ function ensureIndex(){
 // The chapter list is expensive to build (up to 200 rows) and is invisible on phones while writing. Rebuild it only
 // when its panel is open; opening the panel clears the revision so the next stats pass fills it.
 const outlineVisible=()=>document.body.classList.contains('show-outline')&&!document.body.classList.contains('focus');
+function currentChapterSummaries(doc=current()){
+  try{
+    return doc?chapterSummaries(workspace,doc):{};
+  }catch{
+    return {};
+  }
+}
 function renderOutline(section){
   if(!outlineVisible()){outlineRevision='';return;}
-  const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase();
-  const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount]);
+  const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase(),summaries=currentChapterSummaries(),keys=chapterKeys(idx);
+  const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount,summaries]);
   if(revision!==outlineRevision){
-    const matches=idx.sections.map((s,i)=>({s,i})).filter(({s})=>s.title.toLowerCase().includes(query)),visible=matches.slice(0,outlineLimit);
+    const matches=idx.sections.map((s,i)=>({s,i,key:keys[i]})).filter(({s,key})=>s.title.toLowerCase().includes(query)||summaryText(summaries[key]).toLowerCase().includes(query)),visible=matches.slice(0,outlineLimit);
     if(section&&!visible.some(({s})=>s===section)){const selected=matches.find(({s})=>s===section);if(selected)visible.push(selected);}
-    $('#outline-list').innerHTML=visible.map(({s,i})=>`<button class="chapter" data-row="${s.row}"><span class="chapter-number">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}<small>${say(`${s.count.toLocaleString()} 字 · 行 ${s.row+1}`,`${s.count.toLocaleString()} characters · line ${s.row+1}`)}</small></span></button>`).join('')+(matches.length>outlineLimit?`<button id="more-chapters" class="secondary">${say(`显示更多 · ${visible.length} / ${matches.length}`,`Show more · ${visible.length} / ${matches.length}`)}</button>`:'')||`<p class="blank">${t('没有匹配的章节。')}</p>`;
+    $('#outline-list').innerHTML=visible.map(({s,i,key})=>{const summary=summaryText(summaries[key]);return `<button class="chapter" data-row="${s.row}"><span class="chapter-number">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}<small>${say(`${s.count.toLocaleString()} 字 · 行 ${s.row+1}`,`${s.count.toLocaleString()} characters · line ${s.row+1}`)}</small>${summary?`<small class="chapter-summary" title="${esc(summary)}">${esc(summary)}</small>`:''}</span></button>`;}).join('')+(matches.length>outlineLimit?`<button id="more-chapters" class="secondary">${say(`显示更多 · ${visible.length} / ${matches.length}`,`Show more · ${visible.length} / ${matches.length}`)}</button>`:'')||`<p class="blank">${t('没有匹配的章节。')}</p>`;
     const more=$('#more-chapters');
     if(more)more.onclick=()=>{outlineLimit+=200;outlineRevision='';updateStats();};
     outlineRevision=revision;
@@ -1045,8 +1053,8 @@ function updateEditorVisibility(){
     delete detail.planningOriginal;
   }
   renderDisplayOptions();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
-  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
-  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
+  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
+  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
   if(home){$('#quick-undo').disabled=true;$('#quick-redo').disabled=true;}
   updateAiAssistant();
 }
@@ -1786,6 +1794,7 @@ $('#chapter-search').oninput=()=>{outlineLimit=200;outlineRevision='';updateStat
 $('#export-chapters').onclick=()=>showChapterExport();
 $('#locate-chapter').onclick=()=>{$('#chapter-search').value='';outlineRevision='';updateStats();$('#outline-list .active')?.scrollIntoView({block:'center'});};
 $('#tidy-chapter').onclick=()=>showChapterTidy();
+$('#summary-chapter').onclick=()=>showChapterSummary();
 $('#append-chapter').onclick=()=>{
   const idx=ensureIndex();
   // i18n-data: file names, matching text and editable defaults stay as written
@@ -2292,7 +2301,7 @@ $('#commands').onclick=()=>{
     {name:t('管理样式…'),key:'',run:()=>showStyleManager()}
   ]),
     ...group(t('外观'),[{name:t('自定义配色…'),key:'',run:()=>showPaletteEditor()}]),
-    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
+    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},{name:t('本章梗概…'),key:'',run:()=>showChapterSummary()},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
     ...group(t('界面与快捷键'),shortcuts.map(([id,,key,name])=>({name:t(name),key,run:()=>runAction(id)}))),
     ...group(t('插件'),[...(plugins?.commands.values()||[])].map(command=>({name:command.title,key:command.shortcut||'',run:()=>plugins.execute(command.name)})))
   ];
@@ -2362,6 +2371,49 @@ function showTextImage(selectionText){
     docName:(doc.name||'').replace(/\.[^.]+$/,''),
     exportBinary,toast,session
   });
+}
+
+function currentChapterSummary(){
+  const doc=current();
+  if(isPreview||!view||!doc||documentKind(doc)!=='TXT')return null;
+  const idx=ensureIndex(),row=view.state.doc.lineAt(view.state.selection.main.head).number-1,section=Writer.sectionAt(idx,row);
+  if(!section||section.kind==='preamble')return null;
+  const index=idx.sections.indexOf(section),keys=chapterKeys(idx),key=keys[index];
+  if(!key)return null;
+  return {doc,full:view.state.doc.toString(),section,key,title:section.heading?section.title:t('全文'),summary:summaryText(currentChapterSummaries(doc)[key])};
+}
+/** Edit the current chapter's summary; it is stored in the work .vela, not in the TXT. */
+function showChapterSummary(){
+  const chapter=currentChapterSummary();
+  if(!chapter){toast(say('请把光标放在有标题的章节内。','Place the cursor inside a titled chapter first.'));return;}
+  const existing=chapter.summary,
+    html=`<div class="chapter-summary-editor">
+      <p class="chapter-summary-heading">${esc(chapter.title)}</p>
+      <label class="chapter-summary-field">${t('梗概')}
+        <textarea id="chapter-summary-input" name="summary" rows="6" maxlength="${MAX_CHAPTER_SUMMARY}" placeholder="${esc(t('写一段本章梗概，方便回看和检索。'))}">${esc(existing)}</textarea>
+      </label>
+      <div class="chapter-summary-meta"><small>${t('保存在作品 .vela 中，随同步和备份。')}</small><span id="chapter-summary-count"></span></div>
+      ${existing?`<button type="button" id="chapter-summary-clear" class="text-button">${t('清除梗概')}</button>`:''}
+    </div>`;
+  openModal(say('本章梗概','Chapter summary'),html,async form=>{
+    if(projectLocked)throw Error(t('项目正在提交，请稍后编辑。'));
+    if(current()!==chapter.doc||view.state.doc.toString()!==chapter.full)throw Error(t('文稿已变化，请重新打开本章梗概。'));
+    const raw=String(form.get('summary')??'');
+    if([...raw].length>MAX_CHAPTER_SUMMARY)throw Error(say(`梗概最多 ${MAX_CHAPTER_SUMMARY} 字。`,`A summary can be at most ${MAX_CHAPTER_SUMMARY} characters.`));
+    const text=sanitizeChapterSummary(raw);
+    if(text===existing.trim()){toast(say('没有修改。','No changes.'));return true;}
+    const result=setChapterSummary(workspace,chapter.doc,{key:chapter.key,title:chapter.section.title||chapter.title,summary:text});
+    if(!result)throw Error(t('梗概保存失败，请检查作品 .vela 配置。'));
+    editorStates.delete(result.doc.id);
+    if(!save())throw Error(t('保存失败'));
+    if(result.created)renderDocuments();
+    outlineRevision='';updateStats();
+    toast(text?say('本章梗概已保存。','Chapter summary saved.'):say('本章梗概已清除。','Chapter summary cleared.'));
+    return true;
+  },{label:t('保存')});
+  const input=$('#chapter-summary-input'),count=$('#chapter-summary-count'),update=()=>{if(count)count.textContent=`${[...input.value].length} / ${MAX_CHAPTER_SUMMARY}`;};
+  input.addEventListener('input',update);update();
+  $('#chapter-summary-clear')?.addEventListener('click',()=>{input.value='';update();input.focus();});
 }
 
 function currentTidyChapter(){

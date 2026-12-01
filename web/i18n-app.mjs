@@ -259,5 +259,19 @@ Object.assign(appTranslations,{
   '整理本章目前只支持 TXT 文稿。':'Tidy chapter currently works on TXT documents only.',
   '本章没有可整理的正文。':'This chapter has no body text to tidy.',
   '文稿已变化，请重新打开整理。':'The document changed. Open Tidy chapter again.',
-  '已整理本章，可用 Ctrl+Z 撤回。':'Chapter tidied. Use Ctrl+Z to undo.'
+  '已整理本章，可用 Ctrl+Z 撤回。':'Chapter tidied. Use Ctrl+Z to undo.',
+  '筛选章节标题或梗概':'Filter chapter titles or summaries',
+  '编辑本章梗概':'Edit chapter summary',
+  '梗概':'Summary',
+  '本章梗概':'Chapter summary',
+  '本章梗概…':'Chapter summary…',
+  '写一段本章梗概，方便回看和检索。':'Write a short summary to review and search later.',
+  '保存在作品 .vela 中，随同步和备份。':'Stored in the work .vela, carried by sync and backups.',
+  '清除梗概':'Clear summary',
+  '请把光标放在有标题的章节内。':'Place the cursor inside a titled chapter.',
+  '文稿已变化，请重新打开本章梗概。':'The document changed. Open the chapter summary again.',
+  '梗概保存失败，请检查作品 .vela 配置。':'Could not save the summary. Check the work .vela configuration.',
+  '没有修改。':'No changes.',
+  '本章梗概已保存。':'Chapter summary saved.',
+  '本章梗概已清除。':'Chapter summary cleared.'
 });

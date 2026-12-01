@@ -23,7 +23,10 @@ export function versionProblems(v=readVersions()){
   let code=null;try{code=versionCode(v.release);}catch(error){problems.push(error.message);}
   expect(v.npm===npmVersion(v.release),`package.json version ${v.npm} 应为 ${npmVersion(v.release)}`);expect(v.lock===v.npm,`package-lock.json 版本 ${v.lock} 与 package.json 不一致`);
   expect(v.harmony.name===v.release,`鸿蒙 versionName ${v.harmony.name} 与发布版本 ${v.release} 不一致`);expect(v.harmony.code===code,`鸿蒙 versionCode ${v.harmony.code} 应为 ${code}`);
-  expect(v.android.name?.split('-android.')[0]===v.release,`安卓 versionName ${v.android.name} 与发布版本不一致`);expect(v.android.code===code,`安卓 versionCode ${v.android.code} 应为 ${code}`);
+  expect(v.android.name?.split('-android.')[0]===v.release,`安卓 versionName ${v.android.name} 与发布版本不一致`);
+  // -compat 安装包允许在同一发布版本内抬高 versionCode，以便覆盖旧的兼容包（例如 .9 → .11）。
+  const compat=/-android\.(\d+)-compat$/.exec(v.android.name||'');
+  expect(v.android.code===code||(compat&&Number(compat[1])>1&&v.android.code>code),`安卓 versionCode ${v.android.code} 应为 ${code}`);
   expect(v.windows.version===v.npm,`windows/package.json version ${v.windows.version} 应为 ${v.npm}`);expect(v.windows.vela===v.release,`windows/package.json velaVersion ${v.windows.vela} 应为 ${v.release}`);expect(v.windowsLock===v.windows.version,`windows/package-lock.json 版本 ${v.windowsLock} 与 windows/package.json 不一致`);
   return problems;
 }
