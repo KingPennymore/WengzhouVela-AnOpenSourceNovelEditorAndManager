@@ -184,7 +184,7 @@ const ensureReader=()=>reader?Promise.resolve(reader):Promise.all([loadReader(),
 let plugins,projects,projectLocked=false,home=false,csvEditor=null,environment=readEnvironment();
 let textFontSize=16,mapTrail=[],mapNavigating=false;
 function mapBack(){const id=mapTrail.pop();if(!id)return false;mapNavigating=true;try{switchDocument(id);if(current()?.id!==id){mapTrail.push(id);return false;}return true;}finally{mapNavigating=false;}}
-const selectionMenu=bindSelectionMenu({getView:()=>view,getDoc:()=>pageName==='reader'?reader?.doc:current(),addGlossary:text=>addSelectionToGlossary(text,pageName==='reader'?reader?.doc:current()),extraItems:selection=>selection.view?[...(['TXT','MD','TEX'].includes(documentKind(current()))?[{label:t('链接到大纲节点…'),run:()=>linkOutlineSelection()},{label:say('文字转图片…','Text to image…'),run:()=>showTextImage(selection.text)}]:[]),...(pluginUi?.selectionItems(selection)||[])]:[],fail});
+const selectionMenu=bindSelectionMenu({getView:()=>view,getDoc:()=>pageName==='reader'?reader?.doc:current(),addGlossary:text=>addSelectionToGlossary(text,pageName==='reader'?reader?.doc:current()),extraItems:selection=>selection.view?[...(['TXT','MD','TEX'].includes(documentKind(current()))?[{label:t('链接到大纲节点…'),run:()=>linkOutlineSelection()}]:[]),...(pluginUi?.selectionItems(selection)||[])]:[],fail});
 const stylePanel=bindStylePanel({button:$('#format-style'),escape:esc,getState:()=>{
   const doc=current();
   if(!view||!doc||!formatsOf(view.state)||!richTextEnabled(doc))return null;

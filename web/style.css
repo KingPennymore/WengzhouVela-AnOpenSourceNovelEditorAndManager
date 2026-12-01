@@ -6820,6 +6820,102 @@
     background:transparent;
   }
 
+  .character-profile {
+    display:grid;
+    gap:var(--space-2);
+    margin:var(--space-2) 0;
+    padding:var(--space-3) 0;
+    border-block:1px solid var(--hairline);
+  }
+
+  .character-profile h3 {
+    margin:var(--space-1) 0 0;
+    font-size:var(--text-sm);
+  }
+
+  .character-profile-head {
+    display:flex;
+    align-items:center;
+    gap:var(--space-3);
+  }
+
+  .character-avatar {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:56px;
+    height:56px;
+    flex:none;
+    overflow:hidden;
+    border:1px solid var(--hairline);
+    border-radius:50%;
+    background:var(--accent-tint);
+    color:var(--accent);
+    font-size:var(--text-md);
+  }
+
+  .character-avatar img {
+    width:100%;
+    height:100%;
+    object-fit:cover;
+  }
+
+  .character-profile-actions {
+    display:flex;
+    min-width:0;
+    flex:1;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:var(--space-1);
+  }
+
+  .character-profile-actions [data-avatar-status] {
+    flex-basis:100%;
+    color:var(--muted);
+    font-size:var(--text-xs);
+  }
+
+  .character-avatar-pick {
+    position:relative;
+    display:inline-flex;
+    min-height:var(--control);
+    align-items:center;
+    padding:var(--space-2) var(--space-3);
+    overflow:hidden;
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    cursor:pointer;
+  }
+
+  .character-avatar-pick input {
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    opacity:0;
+    cursor:pointer;
+  }
+
+  .character-entries {
+    display:grid;
+    gap:var(--space-1);
+  }
+
+  .character-entry {
+    display:grid;
+    grid-template-columns:minmax(0,.75fr) minmax(0,1.25fr) auto;
+    gap:var(--space-1);
+  }
+
+  .character-entry input {
+    min-width:0;
+  }
+
+  .character-entry button {
+    min-height:var(--control);
+    padding:0 var(--space-2);
+  }
+
   .outline-detail button {
     min-height:var(--control);
     padding:var(--space-2) var(--space-3);
@@ -13194,6 +13290,22 @@
     background:var(--accent-tint);
     color:var(--accent);
     font-size:var(--text-md);
+    overflow:hidden;
+  }
+
+  .relation-monogram img {
+    width:100%;
+    height:100%;
+    object-fit:cover;
+  }
+
+  .relation-role {
+    max-width:100%;
+    overflow:hidden;
+    color:var(--muted);
+    font-size:var(--text-xs);
+    text-overflow:ellipsis;
+    white-space:nowrap;
   }
 
   .relation-card .relation-degree {

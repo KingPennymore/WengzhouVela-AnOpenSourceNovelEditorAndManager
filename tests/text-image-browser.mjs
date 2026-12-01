@@ -35,7 +35,11 @@ try{
   await page.locator('#selection-menu:not([hidden])').waitFor();
   assert.equal(await page.locator('#format-tools').isVisible(),false,'format toolbar is off');
   await page.locator('.selection-more-toggle').click();
-  await page.getByRole('menuitem',{name:/文字转图片/}).click();
+  assert.equal(await page.getByRole('menuitem',{name:/文字转图片/}).count(),0,'text-to-image is no longer in the selection menu');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+Shift+K');
+  await page.locator('#command-search').fill('文字转图片');
+  await page.locator('.command-item',{hasText:'文字转图片'}).click();
   await page.locator('#dialog.text-image-dialog[open]').waitFor();
   const textarea=page.locator('[data-ti=text]');
   assert.match(await textarea.inputValue(),/林舟站在港口/,'selection is the starting text');
@@ -71,7 +75,7 @@ try{
   await page.waitForFunction(()=>!document.querySelector('#dialog').open);
   await settled(page);
   assert.equal(await page.evaluate(()=>velaEditorView.state.doc.toString()),novel,'text-to-image never changes the manuscript');
-  console.log('PASS 文字转图片：选区入口、分页、画布预设、夜墨主题与 PNG 导出');
+  console.log('PASS 文字转图片：命令面板入口、分页、画布预设、夜墨主题与 PNG 导出');
 }catch(error){
   await mkdir('test-results/text-image',{recursive:true});
   await page?.screenshot({path:'test-results/text-image/failure.png'}).catch(()=>{});
