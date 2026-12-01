@@ -60,6 +60,7 @@ import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVel
 import {completionExtensions} from './completion.mjs';
 import {syncTextEqual} from './vela-sync.mjs';
 import {initI18n,setLanguage,t,say} from './i18n.mjs';
+import {mountTextImage} from './text-image.mjs';
 import {fullWidthIndent,paragraphNewline} from './indent.mjs';
 import {ProjectService} from './project-service.mjs';
 import {projectBackend} from './project-backend.mjs';
@@ -183,7 +184,7 @@ const ensureReader=()=>reader?Promise.resolve(reader):Promise.all([loadReader(),
 let plugins,projects,projectLocked=false,home=false,csvEditor=null,environment=readEnvironment();
 let textFontSize=16,mapTrail=[],mapNavigating=false;
 function mapBack(){const id=mapTrail.pop();if(!id)return false;mapNavigating=true;try{switchDocument(id);if(current()?.id!==id){mapTrail.push(id);return false;}return true;}finally{mapNavigating=false;}}
-const selectionMenu=bindSelectionMenu({getView:()=>view,getDoc:()=>pageName==='reader'?reader?.doc:current(),addGlossary:text=>addSelectionToGlossary(text,pageName==='reader'?reader?.doc:current()),extraItems:selection=>selection.view?[...(['TXT','MD','TEX'].includes(documentKind(current()))?[{label:t('链接到大纲节点…'),run:()=>linkOutlineSelection()}]:[]),...(pluginUi?.selectionItems(selection)||[])]:[],fail});
+const selectionMenu=bindSelectionMenu({getView:()=>view,getDoc:()=>pageName==='reader'?reader?.doc:current(),addGlossary:text=>addSelectionToGlossary(text,pageName==='reader'?reader?.doc:current()),extraItems:selection=>selection.view?[...(['TXT','MD','TEX'].includes(documentKind(current()))?[{label:t('链接到大纲节点…'),run:()=>linkOutlineSelection()},{label:say('文字转图片…','Text to image…'),run:()=>showTextImage(selection.text)}]:[]),...(pluginUi?.selectionItems(selection)||[])]:[],fail});
 const stylePanel=bindStylePanel({button:$('#format-style'),escape:esc,getState:()=>{
   const doc=current();
   if(!view||!doc||!formatsOf(view.state)||!richTextEnabled(doc))return null;
@@ -2271,6 +2272,7 @@ $('#commands').onclick=()=>{
     {name:t('本地历史与恢复'),key:'',run:showLocalHistory},
     {name:t('导出章节文本…'),key:'',run:showChapterExport},
     {name:t('复制本章文本'),key:'',run:copyCurrentChapter},
+    {name:say('文字转图片…','Text to image…'),key:'',run:()=>showTextImage()},
     {name:t('导出全书为 HTML（保留格式）'),key:'',run:exportBookHtml},
     {name:t('导出 EPUB…'),key:'',run:()=>showEpubExport()}
   ]),
@@ -2330,6 +2332,36 @@ function showLocalHistory(){
 async function copyText(text){if(native)await transport('clipboardWrite',{text});else await navigator.clipboard.writeText(text);}
 /** Current chapter index for the cursor, so dialogs and commands default to the chapter being written. */
 const {showChapterExport,showEpubExport,exportBookHtml,copyCurrentChapter}=createExportDialogs(withState({current,ensureIndex,openModal,closeModal,toast,save,copyText,stylesFor,exportImages,exportTables}));
+/** Turn the selection, or the chapter under the cursor, into a shareable PNG without touching the manuscript. */
+function showTextImage(selectionText){
+  const doc=current();
+  if(!doc)return;
+  if(!['TXT','MD','TEX'].includes(documentKind(doc))){
+    toast(say('文字转图片目前支持 TXT、Markdown 和 TeX 文稿。','Text to image supports TXT, Markdown and TeX documents.'));
+    return;
+  }
+  const full=view?.state.doc.toString()??doc.text??'';
+  let chapterText=full,chapterTitle=say('全文','Full text');
+  if(view&&documentKind(doc)==='TXT'){
+    const row=view.state.doc.lineAt(view.state.selection.main.head).number-1,section=Writer.sectionAt(ensureIndex(),row),
+      last=view.state.doc.lines,fromLine=Math.min(last,Math.max(1,section.bodyRow+1)),toLine=Math.min(last,Math.max(fromLine,section.endRow)),
+      from=view.state.doc.line(fromLine).from,to=view.state.doc.line(toLine).to;
+    chapterText=full.slice(from,to).trim();
+    if(section.heading)chapterTitle=section.title;
+  }
+  const text=String(selectionText??chapterText??'').trim();
+  if(!text){toast(say('当前章节没有可转图的文字。','There is no text to turn into an image.'));return;}
+  const session=openModal(say('文字转图片','Text to image'),'<div id="text-image-root"></div>',null,{noSubmit:true});
+  const dialog=$('#dialog');
+  dialog.classList.add('text-image-dialog');
+  session.onDispose(()=>dialog.classList.remove('text-image-dialog'));
+  mountTextImage($('#text-image-root'),{
+    text,chapterText,chapterTitle,
+    docName:(doc.name||'').replace(/\.[^.]+$/,''),
+    exportBinary,toast,session
+  });
+}
+
 async function pickBackupFile(){
   if(native){const files=await transport('importBackup',{}),file=files?.[0];if(!file)return null;return typeof file.data==='string'?fromBase64(file.data):new TextEncoder().encode(file.text||'');}
   return new Promise(resolve=>{
@@ -2683,6 +2715,7 @@ async function boot(){try{
     $('#recover-data').onclick=()=>exportText('文舟-恢复数据.json',readWorkspace()||'').catch(fail);
     document.querySelectorAll('button').forEach(b=>{if(b.id!=='recover-data')b.disabled=true;});
   }}
+window.wenzhouShowTextImage=showTextImage;
 window.wenzhouBack=()=>{
  if(closeAppChoices())return true;
  if($('#dialog').open){closeModal();return true;}
