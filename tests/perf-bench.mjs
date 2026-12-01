@@ -114,7 +114,14 @@ const perf = await page.evaluate(() => {
   return {...window.__perf, frames: undefined, frameCount: f.length, p50: pct(0.5), p95: pct(0.95), max: Math.round(f[f.length - 1] || 0)};
 });
 
+// Check highlighting at the top of the seeded document, where the heading and inline marks are.
+await page.keyboard.press('Control+Home');
+await page.waitForTimeout(300);
 const longPlain = await page.evaluate(() => document.body.classList.contains('long-plain'));
-console.log(JSON.stringify({bootMs: boot, longPlain, typedChars: after - before, typeMs, ...perf, longTasks: perf.long, longTotalMs: perf.long.reduce((a, b) => a + b, 0)}, null, 1));
+const marks = await page.evaluate(() => {
+  const nodes = [...document.querySelectorAll('.cm-content span')];
+  return {spans: nodes.length, classes: [...new Set(nodes.map(node => node.className))].slice(0, 6), colors: [...new Set(nodes.map(node => getComputedStyle(node).color))].slice(0, 6)};
+});
+console.log(JSON.stringify({bootMs: boot, longPlain, marks, typedChars: after - before, typeMs, ...perf, longTasks: perf.long, longTotalMs: perf.long.reduce((a, b) => a + b, 0)}, null, 1));
 await browser.close();
 server.close();

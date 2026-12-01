@@ -29,7 +29,7 @@ export function mountSettings(root,host,{group}={}){
     item('appearance','language','segmented',t('语言'),'',{options:[{value:'zh-CN',label:t('简体中文')},{value:'en',label:'English'}]}),
     item('editing','fontSize','number',t('文字字号'),'',{min:10,max:40}),
     item('editing','richText','switch',t('TXT 格式工具'),t('粗体、着重号、注音、插图和样式；格式保存在作品配置 .vela 中，TXT 正文不变。')),
-    item('editing','longDocPlain','switch',t('长文暂停语法着色'),t('超过 6 万字的 Markdown 文稿不着色，输入更跟手；预览、导出与格式不受影响。'),{default:true}),
+    item('editing','longDocPlain','switch',t('长文只高亮可见区域'),t('超过 6 万字的 Markdown 只解析屏幕内文字，输入更跟手；关闭则全文着色。'),{default:true}),
     item('editing','novelLineNumbers','switch',t('小说模式显示行号')),
     item('terms','autoNouns','switch',t('正文名词候选补全'),t('本地推测人名、地名等候选，不自动加入术语库。'),{default:true}),
     item('terms','highlightTerms','switch',t('正文术语高亮与释义'),say('显示术语库中的释义。','Show definitions from the glossary.')),

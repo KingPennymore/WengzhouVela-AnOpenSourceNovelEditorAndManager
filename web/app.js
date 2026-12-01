@@ -40,7 +40,8 @@ import {inlineLineNumbers} from './inline-line-numbers.mjs';
 import {EditorView, keymap, highlightActiveLine} from '@codemirror/view';
 import {history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth} from '@codemirror/commands';
 import {searchKeymap, openSearchPanel, highlightSelectionMatches} from '@codemirror/search';
-import {languageSupport,loadLanguage} from './languages.mjs';
+import {languageSupport,loadLanguage,markdownParserFor} from './languages.mjs';
+import {viewportMarkdown} from './markdown-viewport.mjs';
 import {TexCompiler} from './tex-compiler.mjs';
 import {syntaxHighlighting, defaultHighlightStyle} from '@codemirror/language';
 import Writer from '../vendor/acode-writer/src/core.js';
@@ -477,13 +478,18 @@ function longDocPlain(doc,length){
   const size=length??(view&&current()?.id===doc.id?view.state.doc.length:doc.text.length);
   return size>LONG_PLAIN_LIMIT;
 }
-function noticeLongPlain(){if(longPlainNoticed)return;longPlainNoticed=true;toastLater(t('长文模式：已暂停 Markdown 语法着色，输入更跟手；可在设置中恢复。'));}
+function noticeLongPlain(){if(longPlainNoticed)return;longPlainNoticed=true;toastLater(t('长文模式：只高亮屏幕内文字，滚动时补齐；可在设置中关闭。'));}
 function languageFor(doc){return longDocPlain(doc)?[]:languageSupport(doc);}
 function activateLanguage(doc){
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
-  if(longDocPlain(doc)){noticeLongPlain();return;}
+  if(longDocPlain(doc))noticeLongPlain();
   const name=doc.name,kind=doc.kind;
-  loadLanguage(doc).then(extension=>{if(current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind&&view&&!longDocPlain(doc))view.dispatch({effects:languages.reconfigure(extension)});}).catch(fail);
+  loadLanguage(doc).then(extension=>{
+    if(current()?.id!==doc.id||current()?.name!==name||current()?.kind!==kind||!view)return;
+    // A long document has no full-document language; once its parser arrives, rebuild the viewport highlighter.
+    if(longDocPlain(doc))view.dispatch({effects:sourceRendering.reconfigure(sourceRenderExtensions(doc))});
+    else view.dispatch({effects:languages.reconfigure(extension)});
+  }).catch(fail);
 }
 function refreshFileType(doc){
   const effects=[languages.reconfigure(languageFor(doc)),completer.reconfigure(projectConfig(workspace,doc)?.config?.editor?.completion===false
@@ -790,13 +796,15 @@ function refreshLineNumbers(){
   if(view&&current())view.dispatch({effects:lineNumberSlot.reconfigure(lineNumberExtensions(current()))});
 }
 function sourceRenderExtensions(doc){
-  const editor=projectConfig(workspace,doc)?.config?.editor,plain=longDocPlain(doc);
+  const editor=projectConfig(workspace,doc)?.config?.editor;
   return [
     outlineMarkers(()=>projectConfig(workspace,doc)?.config?.formats?.outline?.showEditorMarkers===false?[]:documents?.outlineAnchors.entries(doc)||[],openOutlineMarkers),
     lineNumberSlot.of(lineNumberExtensions(doc)),
-    // A re-parsed language on every key press is what makes a very long Markdown file feel heavy; plain source
-    // keeps rendering, wrapping, search and completion while dropping that parse.
-    ...(plain?[]:[languages.of(languageFor(doc)),syntaxHighlighting(defaultHighlightStyle)]),
+    // A full language reparses too much of a very long Markdown file on every key press. Above the limit the
+    // language stays empty and only the viewport slice is parsed, so colours survive without the whole-file pass.
+    languages.of(languageFor(doc)),
+    syntaxHighlighting(defaultHighlightStyle),
+    documentKind(doc)==='MD'?viewportMarkdown(()=>longDocPlain(current())?markdownParserFor():null):[],
     editor?.wrap===false?[]:indentedLineWrapping('same')
   ];
 }
