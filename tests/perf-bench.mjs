@@ -26,6 +26,20 @@ const page = await browser.newPage({ viewport: { width: 420, height: 880 }, devi
 const cdp = await page.context().newCDPSession(page);
 const throttle = Number(process.env.CPU_THROTTLE || 0);
 if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', {rate: throttle});
+const seedDocs = Number(process.env.SEED_DOCS || 0);
+if (seedDocs > 0) {
+  const chars = Number(process.env.SEED_DOC_CHARS || 10000);
+  const paragraph = '这是一段用于压测的长正文，包含标点、数字 123 与英文 words。';
+  await page.addInitScript(({count, chars, paragraph}) => {
+    const documents = [];
+    for (let n = 0; n < count; n++) {
+      let text = '';
+      for (let i = 0; text.length < chars; i++) text += `第${i + 1}章 测试章节\n${paragraph.repeat(4)}\n\n`;
+      documents.push({id: 'perf-doc-' + n, name: `压测${n}.md`, text, updatedAt: Date.now(), path: `压测${n}.md`});
+    }
+    localStorage.setItem('wenzhou.workspace', JSON.stringify({version: 1, documents, openIds: [documents[0].id], activeId: documents[0].id, settings: {}, folders: []}));
+  }, {count: seedDocs, chars: Number(process.env.SEED_DOC_CHARS || 10000), paragraph});
+}
 const seedTxt = Number(process.env.SEED_TXT || 0);
 if (seedTxt > 0) {
   let text = '';

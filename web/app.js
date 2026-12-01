@@ -1598,7 +1598,17 @@ $('#new-doc').onclick=()=>{
     addDocument(newDocument(name,templateText(name,template,projectConfig(workspace,{name,path:(folder?folder+'/':'')+name})?.config?.formats)));
   },{label:t('创建文件')});bindNewFile($('#dialog-body'),workspace);
 };
-$('#doc-search').oninput=renderDocuments;
+// Searching reads every document's text; debounce so typing a query does not rebuild and rescan the list per key.
+let documentSearchTimer=0;
+function renderDocumentSearchSoon(){
+  clearTimeout(documentSearchTimer);
+  documentSearchTimer=setTimeout(()=>{documentSearchTimer=0;renderDocuments();},160);
+}
+$('#doc-search').oninput=renderDocumentSearchSoon;
+$('#doc-search').addEventListener('keydown',event=>{
+  if(event.key!=='Enter'&&event.key!=='Escape')return;
+  clearTimeout(documentSearchTimer);documentSearchTimer=0;renderDocuments();
+});
 $('#doc-list').onclick=e=>{
   if(projectLocked)return;
   const lazy=e.target.closest('[data-project-file]');

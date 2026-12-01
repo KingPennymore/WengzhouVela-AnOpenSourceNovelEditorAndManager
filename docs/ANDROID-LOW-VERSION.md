@@ -84,6 +84,7 @@ apksigner sign --ks vela.jks --ks-pass pass:*** --out Vela.apk aligned.apk
 - `0.9.9.9-android.4-compat`：新增本地快照、字号/行距快捷面板；本地快照入口在设置「备份与关于」。
 - `0.9.9.9-android.5-compat`：写作性能专项——长文暂停 Markdown 语法着色、状态栏/同步栏写入去重、章节与文件列表延迟构建、文件字数额外空闲统计、输入法组合期刷新合并、安卓编辑器缓存降到 4 份。
 - `0.9.9.9-android.6-compat`：长文改用视口级 Markdown 高亮，恢复标题/粗体/代码颜色；输入期间 60ms 合并重建，滚动时立即补齐。
+- `0.9.9.9-android.7-compat`：文稿搜索输入加 160ms 防抖，大工作区里输入查询不再每个按键扫描全部正文并重建列表；回车和 Esc 立即生效。
 - `0.9.9.9-android.3-compat`：WebView 渲染进程被系统回收时自动重建页面（连挂两次给出提示），Chromium < 95 自动关闭毛玻璃等昂贵效果；新增 GitHub Actions 工作流（`.github/workflows/android-apk.yml`）自动出包。
 
 ## 已知限制

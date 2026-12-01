@@ -9,7 +9,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode 1090909
-        versionName '0.9.9.9-android.6-compat'
+        versionName '0.9.9.9-android.7-compat'
         testInstrumentationRunner 'me.wenzhou.write.PortInstrumentation'
     }
     buildTypes {
