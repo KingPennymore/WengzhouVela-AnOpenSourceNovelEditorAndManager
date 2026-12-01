@@ -1474,10 +1474,10 @@ function layoutShell() {
   layoutAppShell(document, innerWidth, !!home);
 }
 mountStatusLine($('.statusbar'),{toast});
-const formatCommand=run=>()=>{if(!view||!richTextEnabled(current())||formatBlocked())return;if(run(view)===false)toast(t('请先选中要设置格式的文字。'));renderFormatTools();view.focus();};
+const formatCommand=(run,allowHidden=false)=>()=>{if(!view||(!allowHidden&&!richTextEnabled(current()))||formatBlocked())return;if(run(view)===false)toast(t('请先选中要设置格式的文字。'));renderFormatTools();view.focus();};
 $('#format-strong').onclick=formatCommand(v=>toggleInline(v,'strong'));
 $('#format-emphasis').onclick=formatCommand(v=>toggleInline(v,'emphasis'));
-$('#format-center').onclick=formatCommand(v=>toggleAlign(v,'center'));
+$('#format-center').onclick=formatCommand(v=>toggleAlign(v,'center'),true);
 $('#format-right').onclick=formatCommand(v=>toggleAlign(v,'right'));
 $('#format-clear').onclick=formatCommand(v=>{if(clearFormats(v)===null)toast(v.state.selection.main.empty?t('光标所在段落没有格式可清除。'):t('选中的文字没有格式可清除。'));});
 $('#format-review').onclick=()=>showFormatReview();
