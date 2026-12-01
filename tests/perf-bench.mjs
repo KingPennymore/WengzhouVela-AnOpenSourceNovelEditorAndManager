@@ -23,6 +23,7 @@ await new Promise(r => server.listen(port, r));
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 420, height: 880 }, deviceScaleFactor: 2 });
+if (process.env.NO_WORKER) await page.addInitScript(() => { window.__VELA_NO_MARKDOWN_WORKER = true; });
 const cdp = await page.context().newCDPSession(page);
 const throttle = Number(process.env.CPU_THROTTLE || 0);
 if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', {rate: throttle});
@@ -44,11 +45,11 @@ const seedTxt = Number(process.env.SEED_TXT || 0);
 if (seedTxt > 0) {
   let text = '';
   for (let n = 0; n < 400 && text.length < seedTxt; n++) text += `第${n + 1}章 压测章节\n` + '压测正文内容，包含标点与数字 123。\n'.repeat(8);
-  await page.addInitScript(({text}) => {
+  await page.addInitScript(({text,md}) => {
     const id = 'perf-txt';
-    const name = process.env.SEED_MD ? '压测.md' : '压测.txt';
+    const name = md ? '压测.md' : '压测.txt';
     localStorage.setItem('wenzhou.workspace', JSON.stringify({version: 1, documents: [{id, name, text, updatedAt: Date.now(), path: name}], openIds: [id], activeId: id, settings: {}, folders: []}));
-  }, {text});
+  }, {text,md:!!process.env.SEED_MD});
 }
 const t0 = Date.now();
 await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'domcontentloaded' });
@@ -130,7 +131,9 @@ const perf = await page.evaluate(() => {
 
 // Check highlighting at the top of the seeded document, where the heading and inline marks are.
 await page.keyboard.press('Control+Home');
+await page.evaluate(() => { const scroller = document.querySelector('.cm-scroller'); if (scroller) scroller.scrollTop = 0; });
 await page.waitForTimeout(300);
+await page.waitForFunction(() => document.querySelectorAll('.cm-content span').length > 0, null, { timeout: 5000 }).catch(() => {});
 const longPlain = await page.evaluate(() => document.body.classList.contains('long-plain'));
 const marks = await page.evaluate(() => {
   const nodes = [...document.querySelectorAll('.cm-content span')];

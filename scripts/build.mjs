@@ -32,6 +32,7 @@ const compactVocabulary={name:'compact-vocabulary',setup(build){build.onLoad({fi
 });}};
 await build({entryPoints:['web/noun-worker.js'],bundle:true,outfile:`${out}/noun-worker.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof',charset:'utf8',plugins:[sourceText,compactVocabulary]});
 await build({entryPoints:['web/workspace-save-worker.js'],bundle:true,outfile:`${out}/workspace-save-worker.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof',plugins:[sourceText]});
+await build({entryPoints:['web/markdown-highlight-worker.js'],bundle:true,outfile:`${out}/markdown-highlight-worker.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof'});
 await build({entryPoints:['web/project-archive-worker.js'],bundle:true,outfile:`${out}/project-archive-worker.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof',plugins:[sourceText]});
 await build({entryPoints:['web/tex-component-worker.js'],bundle:true,outfile:`${out}/tex-component-worker.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof',plugins:[sourceText]});
 await build({entryPoints:['web/html-reader.js'],bundle:true,outfile:`${out}/html-reader.js`,format:'iife',target:'chrome105',minify:true,legalComments:'eof',plugins:[sourceText]});
