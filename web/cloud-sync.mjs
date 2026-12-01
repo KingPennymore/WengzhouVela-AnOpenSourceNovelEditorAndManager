@@ -311,13 +311,13 @@ export function showEncryptedBackup(host){
     <label>${say('备份密码','Backup password')}<input name="password" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label>
     <label>${say('再输入一次','Repeat password')}<input name="confirm" type="password" minlength="8" maxlength="256" required autocomplete="new-password"></label>
     <p class="cloud-note">${say('密码不会上传，也不会保存在应用里。忘记密码将无法恢复。','The password is never uploaded or saved in the app. If you forget it, the backup cannot be restored.')}</p>
-    <label class="cloud-check"><input name="share" type="checkbox" checked> ${say('生成后打开分享面板（可选择豆包）','Open the share sheet after creating (choose Doubao)')}</label>`,async form=>{
+    ${host.canShareFile?`<label class="cloud-check"><input name="share" type="checkbox" checked> ${say('生成后打开分享面板（可选择豆包）','Open the share sheet after creating (choose Doubao)')}</label>`:`<p class="cloud-note">${say('生成后会保存为文件，可手动上传到豆包云盘。','The file will be saved; upload it to Doubao Cloud manually.')}</p>`}`,async form=>{
     const password=String(form.get('password')||''),confirm=String(form.get('confirm')||'');
     if(password.length<8)throw Error(say('备份密码至少 8 位。','Use at least 8 characters.'));
     if(password!==confirm)throw Error(say('两次输入的密码不一致。','The passwords do not match.'));
     if(!host.save())throw Error(say('请先保存当前文稿。','Save the current document first.'));
     const bytes=await encryptWorkspaceBackup(host.workspace,password),name=backupName();
-    if(host.native&&form.get('share')){
+    if(host.native&&host.canShareFile&&form.get('share')){
       try{await host.transport('shareFile',{name,mime:'application/octet-stream',data:toBase64(bytes)});host.toast(say('加密备份已生成，请在分享面板选择豆包。','Encrypted backup ready. Choose Doubao in the share sheet.'));return;}
       catch(cause){host.toast(say('分享面板不可用，改为保存文件。','The share sheet is unavailable; saving the file instead.'));}
     }

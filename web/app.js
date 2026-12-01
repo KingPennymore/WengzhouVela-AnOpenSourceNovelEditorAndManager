@@ -2061,6 +2061,7 @@ $('#quick-appearance').onclick=()=>showAppearance();
 function cloudHost(){
   return {
     get workspace(){return workspace;},native,transport,escape:esc,save,saveWorkspace,exportBinary,toast,openModal,closeModal,
+    canShareFile:native&&environment?.platform==='android',
     restore:bytes=>previewBackupRestore(bytes),
     applyWorkspace:(candidate,receipt)=>{
       if(!candidate?.documents)throw Error(say('同步结果无效，未改动本地文稿。','The sync result is invalid; local documents were not changed.'));

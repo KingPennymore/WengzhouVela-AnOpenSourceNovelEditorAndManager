@@ -10,6 +10,12 @@ Windows 包目前没有 Authenticode 发布证书，安装程序未签名。移�
 
 开发构建：在项目根目录运行 `npm ci`，在 `windows` 目录运行 `npm ci`，然后回到根目录运行 `npm run build:windows`。需要 Node.js 22.12+，Windows x64。首次安装 Electron 会下载运行时，需要能够连接其官方发布源。自动测试使用独立临时数据目录。
 
+## 0.9.9.9
+
+Windows 版与安卓版使用同一套坚果云 WebDAV 同步和 AES-256 加密备份。坚果云应用密码由 Electron `safeStorage`（Windows DPAPI）加密，保存为应用数据目录下的 `nutstore-webdav.dat`；网页层只拿得到邮箱和连接状态。同步范围同样只有文字文稿与 `.vela` 配置，附件、图片、PDF 和插件二进制不同步。
+
+Windows 没有安卓那样的系统分享面板：生成加密备份时直接弹出保存对话框，保存 `.velabackup` 文件后手动上传到豆包云盘；恢复走 **设置 → 备份与关于 → 恢复备份（含加密）**。本轮提供免安装便携版 `Vela-0.9.9.9-windows-portable-x64.exe` 和 ZIP；安装程序需要在带 Wine 或 Windows 的构建环境生成。
+
 ## 0.8.0
 
 窗口按系统 DIP 保存位置、大小和最大化状态；显示器移除或工作区变化后将窗口收回可见范围，保留可用的负坐标多显示器位置。编辑、预览和侧栏按窗口宽度布局，高分辨率使用系统缩放，PDF 像素密度限制为 2 倍以控制显存。
