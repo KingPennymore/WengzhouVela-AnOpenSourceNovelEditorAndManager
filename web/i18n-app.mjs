@@ -275,3 +275,21 @@ Object.assign(appTranslations,{
   '本章梗概已保存。':'Chapter summary saved.',
   '本章梗概已清除。':'Chapter summary cleared.'
 });
+
+
+Object.assign(appTranslations,{
+  '写作资料':'Writing reference',
+  '人物档案…':'Characters…',
+  '关系网…':'Relationships…',
+  '词典…':'Glossary…',
+  '人物档案':'Characters',
+  '关系网':'Relationships',
+  '词典':'Glossary',
+  '配置无法读取':'Could not read the configuration',
+  '还没有人物档案。先新建关系图，再在关系页添加人物。':'No character profiles yet. Create a relationship file, then add characters on its Relationships page.',
+  '还没有关系图。新建后可以添加人物和关系。':'No relationship files yet. Create one to add characters and relationships.',
+  '还没有术语库文件。':'No glossary files yet.',
+  '未命名':'Untitled',
+  '人物':'Characters',
+  '关系':'Relationships'
+});

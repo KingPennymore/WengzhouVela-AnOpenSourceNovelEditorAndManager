@@ -91,6 +91,7 @@ import {fromBase64} from './plugin-package.mjs';
 import {documentPath,uniquePath,preparePaths,adoptFolder,folderTree,gitFileState} from './workspace.mjs';
 import {chapterSettings,chapterMatcher} from './chapters.mjs';
 import {glossaryPaths,glossaryTerms,parseGlossary,glossaryText,createGlossary} from './glossary.mjs';
+import {parseOutline} from './outline.mjs';
 import {beginViewSession} from './view-session.mjs';
 
 import {renderGlossaryPanel} from './glossary-panel.mjs';
@@ -206,7 +207,7 @@ const pluginRoots={'top-toolbar':null};
   $('#markdown-tools').after(tools);
   pluginRoots['document-toolbar']=tools;
 }
-for(const [location,parent,before,label] of [['bottom-toolbar',$('.quickbar'),null,'插件快捷操作'],['library-sidebar',$('#library'),$('#doc-list'),'插件文件工具'],['outline-sidebar',$('#outline'),$('#outline-list'),'插件章节工具']]){
+for(const [location,parent,before,label] of [['bottom-toolbar',$('.quickbar'),null,'插件快捷操作'],['library-sidebar',$('#library'),$('#doc-list'),'插件文件工具'],['outline-sidebar',$('#outline'),$('.reference-tabs'),'插件章节工具']]){
   const root=document.createElement('div');
   root.id='plugin-'+location;
   root.className='plugin-action-strip';
@@ -396,7 +397,7 @@ function currentChapterSummaries(doc=current()){
   }
 }
 function renderOutline(section){
-  if(!outlineVisible()){outlineRevision='';return;}
+  if(!outlineVisible()||referenceState.tab!=='chapters'){outlineRevision='';return;}
   const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase(),summaries=currentChapterSummaries(),keys=chapterKeys(idx);
   const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount,summaries]);
   if(revision!==outlineRevision){
@@ -409,6 +410,170 @@ function renderOutline(section){
   }
   const active=section?.row??-1,list=$('#outline-list');if(list.dataset.activeRow===String(active)&&list.dataset.activeRevision===outlineRevision)return;list.dataset.activeRow=String(active);list.dataset.activeRevision=outlineRevision;
   list.querySelectorAll('[data-row]').forEach(b=>b.classList.toggle('active',Number(b.dataset.row)===section?.row));
+}
+// ---- 写作工具条与资料面板 -------------------------------------------------
+const referenceState={tab:'chapters',revision:''};
+function referenceFolder(){
+  const doc=current();if(!doc)return '';
+  const project=projectConfig(workspace,doc);
+  return project&&!project.global?project.folder:configFolder(documentPath(doc));
+}
+function inReferenceFolder(doc,folder){
+  const path=documentPath(doc);return !folder||path.startsWith(folder+'/');
+}
+function referencePlanningDocs(){
+  const folder=referenceFolder();
+  return workspace.documents.filter(doc=>documentKind(doc)==='OUTLINE'&&inReferenceFolder(doc,folder)).sort((a,b)=>documentPath(a).localeCompare(documentPath(b)));
+}
+function referenceGlossaryDocs(){
+  const folder=referenceFolder();
+  return workspace.documents.filter(doc=>documentKind(doc)==='GLY'&&inReferenceFolder(doc,folder)).sort((a,b)=>documentPath(a).localeCompare(documentPath(b)));
+}
+function planningValue(doc){
+  try{return parseOutline(doc.text);}catch{return null;}
+}
+function referenceKey(){
+  const docs=referencePlanningDocs(),terms=referenceState.tab==='glossary'?glossaryTerms(workspace,current()):[];
+  return JSON.stringify([referenceState.tab,current()?.id,docs.map(doc=>[doc.id,doc.text.length,doc.updatedAt]),terms.length,terms[0]?.term||'']);
+}
+function setReferenceCount(text){
+  const node=$('#chapter-count');if(node)node.textContent=text;
+  const legacy=$('#reference-count');if(legacy)legacy.textContent=text;
+}
+function renderReferenceChrome(){
+  const tab=referenceState.tab,
+    labels={chapters:t('写作资料'),characters:t('人物档案'),relations:t('关系网'),glossary:t('词典')};
+  const text=labels[tab]||labels.chapters,title=$('#reference-title');if(title)title.textContent=text;
+  const visibleTitle=document.querySelector('#outline-shell .sidebar-view-title');if(visibleTitle)visibleTitle.textContent=text;
+  for(const button of document.querySelectorAll('[data-reference-tab]')){
+    const active=button.dataset.referenceTab===tab;
+    button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));
+  }
+  for(const pane of document.querySelectorAll('[data-reference-pane]'))pane.hidden=pane.dataset.referencePane!==tab;
+  $('#chapter-count').hidden=false;
+  if(tab!=='chapters')setReferenceCount('');
+}
+function renderReferenceCharacters(){
+  const root=$('#reference-characters'),docs=referencePlanningDocs();
+  const parts=[];let total=0,shown=0;
+  for(const doc of docs){
+    const value=planningValue(doc);
+    if(!value){parts.push(`<p class="reference-empty">${esc(doc.name)} · ${t('配置无法读取')}</p>`);continue;}
+    const nodes=Object.entries(value.relations?.nodes||{});
+    if(!nodes.length)continue;
+    total+=nodes.length;
+    parts.push(`<div class="reference-group-title">${esc(doc.name)}</div>`);
+    for(const [id,node] of nodes){
+      if(shown>=500)continue;
+      shown++;
+      const profile=(node.profile||[]).map(item=>`${item.label}：${item.value}`).filter(Boolean).slice(0,2),
+        detail=[node.role,...profile].filter(Boolean).join(' · ')||node.summary||'',
+        initials=[...(node.title||'?')].slice(0,1).join('');
+      parts.push(`<button type="button" class="reference-card" data-planning-doc="${esc(doc.id)}" data-node="${esc(id)}">
+        <span class="reference-avatar" aria-hidden="true">${node.avatar?`<img src="${esc(node.avatar)}" alt="">`:esc(initials)}</span>
+        <span class="reference-card-copy"><strong>${esc(node.title||t('未命名'))}</strong><small>${esc(detail)}</small></span></button>`);
+    }
+  }
+  root.innerHTML=parts.length?parts.join(''):`<p class="reference-empty">${t('还没有人物档案。先新建关系图，再在关系页添加人物。')}</p>`;
+  setReferenceCount(say(`${total} 位`, `${total} characters`));
+  $('#reference-open-relations').disabled=docs.length===0;
+}
+function renderReferenceRelations(){
+  const root=$('#reference-relations'),docs=referencePlanningDocs();
+  const parts=[];let total=0;
+  for(const doc of docs){
+    const value=planningValue(doc);
+    if(!value){parts.push(`<p class="reference-empty">${esc(doc.name)} · ${t('配置无法读取')}</p>`);continue;}
+    const nodes=value.relations?.nodes||{},edges=value.relations?.edges||[];
+    total+=edges.length;
+    const name=id=>nodes[id]?.title||id,
+      examples=edges.slice(0,3).map(edge=>`${name(edge.from)} ${edge.label||t('关系')} ${name(edge.to)}`).join('；');
+    parts.push(`<button type="button" class="reference-card" data-relation-doc="${esc(doc.id)}">
+      <span class="reference-avatar">${icon('outlineFile')}</span>
+      <span class="reference-card-copy"><strong>${esc(doc.name)}</strong><small>${Object.keys(nodes).length} ${t('人物')} · ${edges.length} ${t('关系')}</small>${examples?`<small>${esc(examples)}</small>`:''}</span></button>`);
+  }
+  root.innerHTML=parts.length?parts.join(''):`<p class="reference-empty">${t('还没有关系图。新建后可以添加人物和关系。')}</p>`;
+  setReferenceCount(say(`${total} 组`, `${total} links`));
+}
+function renderReferenceGlossary(){
+  const files=referenceGlossaryDocs(),fileRoot=$('#reference-glossary-files');
+  fileRoot.innerHTML=files.length?files.map(doc=>`<button type="button" data-glossary-doc="${esc(doc.id)}">${esc(doc.name)}</button>`).join(''):`<span class="reference-empty">${t('还没有术语库文件。')}</span>`;
+  const terms=glossaryTerms(workspace,current());
+  renderGlossaryPanel($('#reference-glossary'),terms,{escape:esc,onClose:()=>openReferenceTab('chapters'),onOpen:path=>{
+    const doc=workspace.documents.find(item=>documentPath(item)===path);
+    if(doc){switchDocument(doc.id);setSidebar('outline',false);}
+  }});
+  setReferenceCount(say(`${terms.length} 条`, `${terms.length} entries`));
+}
+function renderReferenceContent(force=false){
+  const tab=referenceState.tab;
+  if(tab==='chapters'){renderReferenceChrome();return;}
+  if(!outlineVisible())return;
+  const key=referenceKey();if(!force&&key===referenceState.revision)return;
+  referenceState.revision=key;renderReferenceChrome();
+  try{
+    if(tab==='characters')renderReferenceCharacters();
+    else if(tab==='relations')renderReferenceRelations();
+    else renderReferenceGlossary();
+  }catch(error){
+    const root=$('#reference-'+(tab==='glossary'?'glossary':tab));
+    if(root)root.innerHTML=`<p class="reference-empty">${esc(t(error.message))}</p>`;
+  }
+}
+function openReferenceTab(tab){
+  referenceState.tab=['chapters','characters','relations','glossary'].includes(tab)?tab:'chapters';
+  referenceState.revision='';
+  if(!document.body.classList.contains('show-outline'))setSidebar('outline',true);
+  renderReferenceChrome();renderReferenceContent(true);
+  if(referenceState.tab==='chapters'){outlineRevision='';updateStats();}
+  renderWritingTools();
+}
+async function openPlanningRelations(docId,nodeId=null){
+  const doc=workspace.documents.find(item=>item.id===docId);
+  if(!doc)return;
+  const module=await loadOutlineView();
+  module.selectOutlineNode(doc.id,nodeId,'relations');
+  if(current()?.id!==doc.id)switchDocument(doc.id);
+  else{
+    if(!isPreview){isPreview=true;updateEditorVisibility();}
+    renderPreview();
+  }
+  setSidebar('outline',false);
+}
+function createReferencePlanningDoc(){
+  const folder=referenceFolder(),
+    name=say('人物与关系.pcs','Characters-and-relations.pcs'),
+    path=uniquePath((folder?folder+'/':'')+name,itemPaths(workspace)),
+    doc=newDocument(basename(path),templateText(path,'format',projectConfig(workspace,{name:basename(path),path})?.config?.formats));
+  doc.path=path;addDocument(doc);
+  openPlanningRelations(doc.id,null).catch(fail);
+}
+function createReferenceGlossaryDoc(){
+  const folder=referenceFolder(),
+    name=say('术语库.gly','Glossary.gly'),
+    path=uniquePath((folder?folder+'/':'')+name,itemPaths(workspace)),
+    doc=newDocument(basename(path),templateText(path,'format',projectConfig(workspace,{name:basename(path),path})?.config?.formats));
+  doc.path=path;addDocument(doc);setSidebar('outline',false);
+}
+function renderWritingTools(){
+  const bar=$('#writing-tools');if(!bar)return;
+  const doc=current(),kind=doc?documentKind(doc):'',
+    show=!home&&pageName==='write'&&!!doc&&!isPreview&&!document.body.classList.contains('focus')&&!document.body.classList.contains('start-open')&&!['OUTLINE','MAP','GLY','VELA','CSV','VODT','PLUGIN'].includes(kind);
+  bar.hidden=!show;if(!show)return;
+  const txt=kind==='TXT';
+  $('#writing-center').hidden=!txt;$('#writing-summary').hidden=!txt;
+  if(!txt)return;
+  let aligned='';
+  try{
+    const value=view&&formatsOf(view.state),line=view?.state.doc.lineAt(view.state.selection.main.head);
+    aligned=value&&line?value.entries.find(entry=>entry.group==='blocks'&&entry.type==='align'&&entry.from===line.from)?.value||'':'';
+  }catch{}
+  const center=$('#writing-center');center.disabled=!view||documentKind(current())!=='TXT';
+  center.setAttribute('aria-pressed',String(aligned==='center'));center.classList.toggle('active',aligned==='center');
+  for(const [id,tab] of [['writing-characters','characters'],['writing-relations','relations'],['writing-glossary','glossary']]){
+    const button=$('#'+id),active=outlineVisible()&&referenceState.tab===tab;
+    if(button){button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
+  }
 }
 function renderTabDirty(){
   renderSyncStatus();
@@ -460,13 +625,15 @@ function updateStats(){
     }catch{}
   }
   const idx=ensureIndex(),pos=view.state.selection.main.head,row=view.state.doc.lineAt(pos),section=Writer.sectionAt(idx,row.number-1);
-  setText(chapterCountNode,say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`));
+  if(referenceState.tab==='chapters')setText(chapterCountNode,say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`));
   const chapterCount=(section?.count||0).toLocaleString('en-US'),total=idx.total.toLocaleString('en-US');
   setText(wordNode,say(`本章 ${chapterCount} / 全文 ${total} 字`,`Chapter ${chapterCount} / Total ${total} chars`));
   setText(chapterNode,section?.title||t('全文'));
   setText(cursorNode,say(`行 ${row.number}，列 ${pos-row.from+1}`,`Ln ${row.number}, Col ${pos-row.from+1}`));
   renderSelectionCount();
   renderOutline(section);
+  renderReferenceContent();
+  renderWritingTools();
   $('#quick-undo').disabled=activeUndoDepth()===0;$('#quick-redo').disabled=activeRedoDepth()===0;
 }
 // Counting is linear in the selection, so long selections (drag or Shift-extend over chapters) are counted once
@@ -667,6 +834,7 @@ async function exportImages(doc,entries,bytes=false){
   return map;
 }
 function renderFormatTools(){
+  renderWritingTools();
   const tools=$('#format-tools');if(!tools)return;const doc=current(),value=view&&formatsOf(view.state),show=!home&&!isPreview&&!!doc&&!!value&&richTextEnabled(doc);tools.hidden=!show;if(!show){
     stylePanel.close();
     return;
@@ -1052,7 +1220,7 @@ function updateEditorVisibility(){
     detail.setAttribute('aria-label',detail.planningOriginal.label);
     delete detail.planningOriginal;
   }
-  renderDisplayOptions();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
+  renderDisplayOptions();renderWritingTools();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
   for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
   for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
   if(home){$('#quick-undo').disabled=true;$('#quick-redo').disabled=true;}
@@ -1488,6 +1656,11 @@ const formatCommand=(run,allowHidden=false)=>()=>{if(!view||(!allowHidden&&!rich
 $('#format-strong').onclick=formatCommand(v=>toggleInline(v,'strong'));
 $('#format-emphasis').onclick=formatCommand(v=>toggleInline(v,'emphasis'));
 $('#format-center').onclick=formatCommand(v=>toggleAlign(v,'center'),true);
+$('#writing-center').onclick=formatCommand(v=>toggleAlign(v,'center'),true);
+$('#writing-summary').onclick=()=>showChapterSummary();
+$('#writing-characters').onclick=()=>openReferenceTab('characters');
+$('#writing-relations').onclick=()=>openReferenceTab('relations');
+$('#writing-glossary').onclick=()=>openReferenceTab('glossary');
 $('#format-right').onclick=formatCommand(v=>toggleAlign(v,'right'));
 $('#format-clear').onclick=formatCommand(v=>{if(clearFormats(v)===null)toast(v.state.selection.main.empty?t('光标所在段落没有格式可清除。'):t('选中的文字没有格式可清除。'));});
 $('#format-review').onclick=()=>showFormatReview();
@@ -1795,6 +1968,14 @@ $('#export-chapters').onclick=()=>showChapterExport();
 $('#locate-chapter').onclick=()=>{$('#chapter-search').value='';outlineRevision='';updateStats();$('#outline-list .active')?.scrollIntoView({block:'center'});};
 $('#tidy-chapter').onclick=()=>showChapterTidy();
 $('#summary-chapter').onclick=()=>showChapterSummary();
+for(const button of document.querySelectorAll('[data-reference-tab]'))button.onclick=()=>openReferenceTab(button.dataset.referenceTab);
+$('#reference-open-relations').onclick=()=>{const doc=referencePlanningDocs()[0];if(doc)openPlanningRelations(doc.id).catch(fail);};
+$('#reference-new-relations').onclick=()=>createReferencePlanningDoc();
+$('#reference-new-relations-2').onclick=()=>createReferencePlanningDoc();
+$('#reference-new-glossary').onclick=()=>createReferenceGlossaryDoc();
+$('#reference-characters').onclick=e=>{const card=e.target.closest('[data-planning-doc]');if(card)openPlanningRelations(card.dataset.planningDoc,card.dataset.node).catch(fail);};
+$('#reference-relations').onclick=e=>{const card=e.target.closest('[data-relation-doc]');if(card)openPlanningRelations(card.dataset.relationDoc).catch(fail);};
+$('#reference-glossary-files').onclick=e=>{const button=e.target.closest('[data-glossary-doc]');if(button){switchDocument(button.dataset.glossaryDoc);setSidebar('outline',false);}};
 $('#append-chapter').onclick=()=>{
   const idx=ensureIndex();
   // i18n-data: file names, matching text and editable defaults stay as written
@@ -1826,6 +2007,7 @@ function setSidebar(name,open,animate=true){
   if(name==='outline'&&open&&!home&&view){outlineRevision='';updateStats();}
   // The file list is only built while its drawer is open; opening it fills the rows that were skipped.
   if(name==='library'&&open&&workspace){fileListRevision='';renderDocuments();}
+  renderWritingTools();
 }
 $('#outline-toggle').onclick=()=>{
   if(pageName==='reader'){reader?.toggleOutline();return;}
@@ -2301,7 +2483,7 @@ $('#commands').onclick=()=>{
     {name:t('管理样式…'),key:'',run:()=>showStyleManager()}
   ]),
     ...group(t('外观'),[{name:t('自定义配色…'),key:'',run:()=>showPaletteEditor()}]),
-    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},{name:t('本章梗概…'),key:'',run:()=>showChapterSummary()},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
+    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},{name:t('本章梗概…'),key:'',run:()=>showChapterSummary()},{name:t('人物档案…'),key:'',run:()=>openReferenceTab('characters')},{name:t('关系网…'),key:'',run:()=>openReferenceTab('relations')},{name:t('词典…'),key:'',run:()=>openReferenceTab('glossary')},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
     ...group(t('界面与快捷键'),shortcuts.map(([id,,key,name])=>({name:t(name),key,run:()=>runAction(id)}))),
     ...group(t('插件'),[...(plugins?.commands.values()||[])].map(command=>({name:command.title,key:command.shortcut||'',run:()=>plugins.execute(command.name)})))
   ];

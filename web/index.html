@@ -29,9 +29,43 @@
     <header class="topbar"><div class="breadcrumb"><button id="mobile-library" title="文件侧栏" aria-label="打开文件侧栏" aria-expanded="false"></button><i class="nav-separator" aria-hidden="true"></i><nav class="page-navigation" aria-label="主导航"><button class="nav-item active" data-view="write" title="写作" aria-label="写作"></button><button class="nav-item" data-view="github" title="GitHub / Gitee 仓库" aria-label="GitHub / Gitee 仓库"></button><button class="nav-item" data-view="subscriptions" title="订阅" aria-label="订阅"><i class="update-dot" hidden></i></button><button class="nav-item" data-view="reader" title="阅读" aria-label="阅读"></button></nav><span class="app-name">文舟</span><span class="slash">/</span><strong id="current-name" title="双击重命名文件"></strong></div><div class="toolbar"><span class="sync-state" id="sync-state" role="status" hidden></span><span class="saved" id="save-state" role="status" hidden>已保存到本机</span><button id="home-button" title="启动页" aria-label="启动页">⌂</button><button id="search-editor" title="查找与替换 (Ctrl+F)" aria-label="查找与替换"></button><button id="outline-toggle" title="章节目录" aria-label="章节目录" aria-expanded="false"></button><button id="focus-toggle" title="专注模式" aria-label="专注模式"></button><button id="theme" title="外观模式" aria-label="外观模式"></button><button id="add-glossary" title="选中词加入术语库 (Ctrl+Alt+G)" aria-label="选中词加入术语库">＋</button><button id="commands" title="命令与快捷键" aria-label="命令与快捷键">⌘</button><button id="plugins" title="插件与组件" aria-label="插件与组件">⊞</button><button id="check-update" title="检查更新" aria-label="检查更新"></button><button id="settings" title="设置" aria-label="设置"></button><button id="export-doc" title="导出小说文件" aria-label="导出小说文件"></button></div></header>
     <section class="writing-view" id="write-view">
     <div class="file-rowbar"><div class="document-tabs" id="document-tabs" role="tablist" aria-label="小说文件"></div><div id="display-options" class="display-options"></div></div>
+    <div id="writing-tools" class="writing-tools" role="toolbar" aria-label="写作工具">
+      <button id="writing-center" class="writing-tool" type="button" title="居中当前段落或选区" aria-pressed="false">居中</button>
+      <button id="writing-summary" class="writing-tool" type="button" title="编辑本章梗概">本章梗概</button>
+      <i class="writing-tools-separator" aria-hidden="true"></i>
+      <button id="writing-characters" class="writing-tool" type="button" title="打开人物档案">人物</button>
+      <button id="writing-relations" class="writing-tool" type="button" title="打开关系网">关系</button>
+      <button id="writing-glossary" class="writing-tool" type="button" title="打开词典">词典</button>
+    </div>
     <div class="writing-layout">
       <section class="paper"><section id="start-page" hidden></section><div id="markdown-tools" class="markdown-tools" role="toolbar" aria-label="Markdown 格式" hidden><button id="md-bold" aria-label="加粗"></button><button id="md-italic" aria-label="斜体"></button><button id="md-strike" aria-label="删除线"></button><button id="md-code" aria-label="行内代码"></button><i class="tool-separator" aria-hidden="true"></i><button id="md-heading" aria-label="一级标题"></button><button id="md-list" aria-label="无序列表"></button><button id="md-task" aria-label="任务列表"></button><button id="md-quote" aria-label="引用"></button></div><div id="format-tools" class="markdown-tools format-tools" role="toolbar" aria-label="TXT 格式" hidden><button id="format-strong" title="粗体 (Ctrl+B)" aria-label="粗体" aria-pressed="false"></button><button id="format-emphasis" title="着重号" aria-label="着重号" aria-pressed="false"></button><button id="format-ruby" title="注音" aria-label="注音" aria-pressed="false"></button><i class="tool-separator" aria-hidden="true"></i><button id="format-center" title="居中" aria-label="居中" aria-pressed="false"></button><button id="format-right" title="右对齐" aria-label="右对齐" aria-pressed="false"></button><i class="tool-separator" aria-hidden="true"></i><button id="format-style" class="format-style-button" title="命名样式：作用于选中文字或整段" aria-label="命名样式"><span class="format-style-icon"></span><span id="format-style-label">样式</span><span class="format-style-caret"></span></button><button id="format-table" title="插入 CSV / TSV 表格" aria-label="插入表格"></button><button id="format-image" title="插入插图" aria-label="插入插图"></button><i class="tool-separator" aria-hidden="true"></i><button id="format-clear" title="清除格式：去掉选中文字（未选中时为光标所在段落）的粗体、着重号、注音、样式和对齐" aria-label="清除格式"></button><button id="format-review" class="format-review" hidden>待确认</button></div><div id="editor" aria-label="小说编辑器"></div><article id="preview" class="markdown" hidden></article><aside id="glossary-panel" class="glossary-panel" hidden></aside></section>
-      <div id="outline-shell" class="outline-shell"><aside class="outline" id="outline"><div class="outline-heading"><h2>章节目录 <span id="chapter-count"></span></h2><button id="close-outline" title="收起章节目录" aria-label="收起章节目录">×</button></div><input id="chapter-search" type="search" placeholder="筛选章节标题或梗概" aria-label="筛选章节标题或梗概"><div class="outline-actions"><button id="append-chapter" class="text-button">＋ 追加章节</button><button id="tidy-chapter" class="text-button">整理本章</button><button id="summary-chapter" class="text-button" title="编辑本章梗概">本章梗概</button><button id="locate-chapter" class="text-button">定位当前章节</button><button id="export-chapters" class="text-button">导出章节</button></div><div id="outline-list"></div></aside></div>
+      <div id="outline-shell" class="outline-shell"><aside class="outline" id="outline">
+  <div class="outline-heading"><h2><b id="reference-title">写作资料</b> <span id="chapter-count"></span><span id="reference-count"></span></h2><button id="close-outline" title="收起写作资料" aria-label="收起写作资料">×</button></div>
+  <div class="reference-tabs" role="tablist" aria-label="写作资料">
+    <button type="button" data-reference-tab="chapters" class="active" role="tab" aria-selected="true">章节</button>
+    <button type="button" data-reference-tab="characters" role="tab" aria-selected="false">人物</button>
+    <button type="button" data-reference-tab="relations" role="tab" aria-selected="false">关系</button>
+    <button type="button" data-reference-tab="glossary" role="tab" aria-selected="false">词典</button>
+  </div>
+  <div class="reference-pane" data-reference-pane="chapters">
+    <input id="chapter-search" type="search" placeholder="筛选章节标题或梗概" aria-label="筛选章节标题或梗概">
+    <div class="outline-actions"><button id="append-chapter" class="text-button">＋ 追加章节</button><button id="tidy-chapter" class="text-button">整理本章</button><button id="summary-chapter" class="text-button" title="编辑本章梗概">本章梗概</button><button id="locate-chapter" class="text-button">定位当前章节</button><button id="export-chapters" class="text-button">导出章节</button></div>
+    <div id="outline-list"></div>
+  </div>
+  <div class="reference-pane" data-reference-pane="characters" hidden>
+    <div class="reference-actions"><button id="reference-open-relations" class="text-button" type="button">打开关系网</button><button id="reference-new-relations" class="text-button" type="button">＋ 新建关系图</button></div>
+    <div id="reference-characters" class="reference-list"></div>
+  </div>
+  <div class="reference-pane" data-reference-pane="relations" hidden>
+    <div class="reference-actions"><button id="reference-new-relations-2" class="text-button" type="button">＋ 新建关系图</button></div>
+    <div id="reference-relations" class="reference-list"></div>
+  </div>
+  <div class="reference-pane" data-reference-pane="glossary" hidden>
+    <div class="reference-actions"><button id="reference-new-glossary" class="text-button" type="button">＋ 新建术语库</button></div>
+    <div id="reference-glossary-files" class="reference-glossary-files"></div>
+    <div id="reference-glossary" class="glossary-panel reference-glossary"></div>
+  </div>
+</aside></div>
     </div>
     </section>
     <section id="subscriptions-view" class="subscriptions-view" hidden></section>

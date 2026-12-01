@@ -23,8 +23,8 @@ try{
   await check('wide windows: tabs, formats and view switch share one bar; quick actions sit in the status bar',async()=>{
     assert.equal(await parent('#format-tools','.file-rowbar'),true);assert.equal(await parent('#display-options','.file-rowbar #document-tools'),true);
     assert.equal(await page.locator('#format-tools').isVisible(),true);assert.equal(await page.locator('.quickbar').isVisible(),false);
-    assert.equal(await page.locator('.status-actions [id^="quick-"]:not([hidden])').count(),8);assert.equal(await page.locator('#quick-undo').isVisible(),true);
-    const ratio=await page.evaluate(()=>document.querySelector('#editor').getBoundingClientRect().height/innerHeight);assert.ok(ratio>=.84,'editor takes '+Math.round(ratio*100)+'% of the height');
+    assert.equal(await page.locator('.status-actions [id^="quick-"]:not([hidden])').count(),9);assert.equal(await page.locator('#quick-undo').isVisible(),true);
+    const ratio=await page.evaluate(()=>document.querySelector('#editor').getBoundingClientRect().height/innerHeight);assert.ok(ratio>=.82,'editor takes '+Math.round(ratio*100)+'% of the height');
     await page.locator('[data-tab="notes"]').click();assert.equal(await page.locator('#markdown-tools').isVisible(),true);assert.equal(await page.locator('#format-tools').isVisible(),false);
     await page.locator('[data-tab="book"]').click();
   });
@@ -66,12 +66,12 @@ try{
     assert.equal(await parent('#document-tools','.paper'),true);assert.equal(await parent('#display-options','.file-rowbar'),true);
     const toolWidths=await page.evaluate(()=>{const tools=document.querySelector('#document-tools').getBoundingClientRect(),scroll=document.querySelector('.document-tools-scroll').getBoundingClientRect();return {tools:tools.width,scroll:scroll.width};});
     assert.ok(toolWidths.scroll>=toolWidths.tools-1,'the toolbar scroll area spans the whole row');
-    assert.equal(await page.locator('.quickbar').isVisible(),true);assert.equal(await page.locator('.quickbar [id^="quick-"]:not([hidden])').count(),8);
+    assert.equal(await page.locator('.quickbar').isVisible(),true);assert.equal(await page.locator('.quickbar [id^="quick-"]:not([hidden])').count(),9);
     const order=await page.evaluate(()=>{const tools=document.querySelector('#document-tools').getBoundingClientRect(),editor=document.querySelector('#editor').getBoundingClientRect(),tabs=document.querySelector('.file-rowbar').getBoundingClientRect();const status=document.querySelector('.statusbar').getBoundingClientRect(),quick=document.querySelector('.quickbar').getBoundingClientRect();return {statusBelowTabs:Math.abs(status.top-tabs.bottom)<1,toolsBelowEditor:tools.top>=editor.bottom-1,toolsAboveQuickbar:Math.abs(tools.bottom-quick.top)<2};});
     // Narrow screens: tabs, then chapter and counts, the text, the format tools, and the quick bar last.
     assert.deepEqual(order,{statusBelowTabs:true,toolsBelowEditor:true,toolsAboveQuickbar:true});
     await page.setViewportSize({width:1366,height:820});await page.waitForFunction(()=>document.body.dataset.shell==='wide');
-    assert.equal(await page.locator('.status-actions [id^="quick-"]:not([hidden])').count(),8);assert.equal(await page.evaluate(()=>velaEditorView.state.doc.toString()),text);
+    assert.equal(await page.locator('.status-actions [id^="quick-"]:not([hidden])').count(),9);assert.equal(await page.evaluate(()=>velaEditorView.state.doc.toString()),text);
   });
   await check('the reading library heading and books share one left edge',async()=>{
     await selectAppView(page,'reader');await page.locator('.reader-book').first().waitFor();

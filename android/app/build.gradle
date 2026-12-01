@@ -8,8 +8,8 @@ android {
         applicationId 'me.wenzhou.write'
         minSdk 26
         targetSdk 36
-        versionCode 1090911
-        versionName '0.9.9.9-android.11-compat'
+        versionCode 1090912
+        versionName '0.9.9.9-android.12-compat'
         testInstrumentationRunner 'me.wenzhou.write.PortInstrumentation'
     }
     buildTypes {

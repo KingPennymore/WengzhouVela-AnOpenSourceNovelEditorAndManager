@@ -280,3 +280,16 @@ Object.assign(dictionary,{
   '超过 6 万字的 Markdown 只解析屏幕内文字，输入更跟手；关闭则全文着色。':'Markdown over 60k characters parses only what is on screen so typing stays responsive; turn off to color the whole document.',
   '长文模式：只高亮屏幕内文字，滚动时补齐；可在设置中关闭。':'Long-document mode: only on-screen text is highlighted and filled in as you scroll. You can turn it off in Settings.'
 });
+
+
+Object.assign(dictionary,{
+  '写作资料':'Writing reference',
+  '词典':'Glossary',
+  '打开关系网':'Open relationships',
+  '＋ 新建关系图':'+ New relationship file',
+  '＋ 新建术语库':'+ New glossary',
+  '居中当前段落或选区':'Center the current paragraph or selection',
+  '打开人物档案':'Open character profiles',
+  '打开词典':'Open glossary',
+  '收起写作资料':'Hide writing reference'
+});
