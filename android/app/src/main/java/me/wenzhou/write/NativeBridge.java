@@ -27,6 +27,7 @@ final class NativeBridge {
     private final CredentialStore credentials;
     private final CredentialStore giteeCredentials;
     private final AiBridge ai;
+    final NutstoreBridge nutstore;
     private final ExecutorService controls = Executors.newSingleThreadExecutor();
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicLong authGeneration = new AtomicLong();
@@ -36,7 +37,7 @@ final class NativeBridge {
 
     NativeBridge(MainActivity activity, String capability) throws Exception {
         this.activity = activity; this.capability = capability.getBytes(StandardCharsets.UTF_8);
-        ai = new AiBridge(activity);
+        ai = new AiBridge(activity); nutstore = new NutstoreBridge(activity);
         files = new WorkspaceFiles(activity); projects = new ProjectFiles(activity, files); imports = new ImportedArchives(activity); downloads = new ReleaseDownloads(activity, imports); credentials = new CredentialStore(activity); giteeCredentials = new CredentialStore(activity, "gitee");
     }
     private void authorize(String value) {
@@ -97,7 +98,7 @@ final class NativeBridge {
                     }
                     activity.deliver(requestId, success(projects.call(action, owner, args))); return;
                 }
-                if (Arrays.asList("import", "export", "exportPdf", "exportOdt", "exportPng", "exportBinary", "importPlugin", "importImage").contains(operation)) { activity.pick(requestId, operation, data); return; }
+                if (Arrays.asList("import", "importBackup", "export", "exportPdf", "exportOdt", "exportPng", "exportBinary", "importPlugin", "importImage").contains(operation)) { activity.pick(requestId, operation, data); return; }
                 Object value = operation.equals("ai") ? ai.call(data, aiTask) : dispatch(operation, data, generation);
                 activity.deliver(requestId, success(value));
             } catch (Exception error) { activity.deliver(requestId, failure(operation.equals("project") ? projectError(error) : error)); }
@@ -111,6 +112,11 @@ final class NativeBridge {
         String origin = provider.equals("gitea") ? server + "/api/v1" : provider.equals("gitee") ? "https://gitee.com/api/v5" : "https://api.github.com";
         CredentialStore store = provider.equals("gitea") ? new CredentialStore(activity, GiteaServer.credentialKey(server)) : provider.equals("gitee") ? giteeCredentials : credentials;
         switch (operation) {
+            case "shareFile": activity.shareFile(data.optString("name"), data.optString("mime"), data.optString("data")); return true;
+            case "nutstoreStatus": return nutstore.status();
+            case "nutstoreLogin": return nutstore.login(data);
+            case "nutstoreLogout": return nutstore.logout();
+            case "nutstoreRequest": return nutstore.request(data);
             case "listSystemFonts": return SystemFontCatalog.list();
             case "clipboardWrite": {
                 String text = data.optString("text"); if (text.length() > 8 * 1024 * 1024) throw new IOException("剪贴板内容过大。");

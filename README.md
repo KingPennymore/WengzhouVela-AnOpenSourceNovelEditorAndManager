@@ -1,6 +1,6 @@
 # 文舟 Vela · 开源小说创作 / 阅读工具
 
-文舟（Vela）是面向 HarmonyOS NEXT、Android 和 Windows 的开源小说创作与阅读工具。整部小说可以写在一个 TXT / Markdown 文件里，也可以用工作区组织多个文稿、附件和作品配置；写好的作品可以在应用内阅读、导出为 EPUB，或通过 GitHub / Gitee 同步。
+文舟（Vela）是面向 HarmonyOS NEXT、Android 和 Windows 的开源小说创作与阅读工具。整部小说可以写在一个 TXT / Markdown 文件里，也可以用工作区组织多个文稿、附件和作品配置；写好的作品可以在应用内阅读、导出为 EPUB，或通过 GitHub / Gitee / 坚果云 WebDAV 同步；也可以生成 AES-256 加密备份分享到豆包云盘。
 
 文舟是独立项目，不是 Acode 官方应用，也不代表 Acode Foundation。项目复用了 Acode 的部分 CodeMirror 编辑组件和 Acode-Writer 1.0.4 的章节识别代码，版权与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
@@ -43,6 +43,8 @@
 - TXT 格式在阅读页同样显示，阅读位置与书签仍按原文计算。PDF、HTML、CSV 也可阅读。说明见 [READING.md](docs/READING.md)。
 
 ### 同步与订阅
+
+坚果云同步只填账号和应用密码，支持文字文稿与 `.vela` 配置的多端合并；加密备份可手动分享到豆包云盘。见 [NUTSTORE-SYNC.md](docs/NUTSTORE-SYNC.md)。
 - GitHub / Gitee：令牌登录、仓库与分支管理、拉取文件 / 文件夹 / 整个仓库、提交单个文件或整个工作区，拉取和提交前先预览，冲突逐段合并。见 [GITHUB.md](docs/GITHUB.md)、[GITEE.md](docs/GITEE.md)。
 - 订阅公开或有权限的私有仓库，阅读 Release 与 Changelog；Vela 项目可只拉取阅读清单内的文稿。
 

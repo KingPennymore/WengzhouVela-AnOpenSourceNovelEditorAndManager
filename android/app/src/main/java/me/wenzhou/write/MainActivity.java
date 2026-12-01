@@ -30,6 +30,7 @@ import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -325,6 +326,25 @@ public final class MainActivity extends Activity {
     void dispatchDownload(String detail) {
         runOnUiThread(() -> { if (!isFinishing() && web != null && pageReady) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('wenzhouDownload',{detail:" + detail + "}))", null); });
     }
+    void shareFile(String name, String mime, String data) throws Exception {
+        if (name == null || !name.matches("[A-Za-z0-9._()\\-\\u4e00-\\u9fff ]{1,160}") || name.contains("..")) throw new IOException("备份文件名无效。");
+        if (mime == null || !mime.matches("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) throw new IOException("备份文件类型无效。");
+        byte[] bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+        if (bytes.length < 1 || bytes.length > 32 * 1024 * 1024) throw new IOException("备份文件无效或超过 32 MB。");
+        File folder = new File(getCacheDir(), "backups"); if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("无法创建临时备份目录。");
+        File file = new File(folder, name); WorkspaceFiles.atomic(file, bytes);
+        Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".updates", file);
+        java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
+        runOnUiThread(() -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, "分享加密备份"));
+                result.complete(true);
+            } catch (Exception error) { result.completeExceptionally(new IOException("没有找到可以接收备份的应用。", error)); }
+        });
+        result.get(20, java.util.concurrent.TimeUnit.SECONDS);
+    }
     void openExternal(String url) throws Exception {
         java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
         runOnUiThread(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); result.complete(true); } catch (Exception error) { result.completeExceptionally(new IOException("未找到可用浏览器。")); } });
@@ -397,6 +417,9 @@ public final class MainActivity extends Activity {
                         stream.write(output); stream.flush();
                     }
                     value = true;
+                } else if (operation.equals("importBackup")) {
+                    byte[] bytes = documentBytes(uris.get(0), 32 * 1024 * 1024); JSONArray files = new JSONArray();
+                    files.put(new JSONObject().put("name", displayName(uris.get(0))).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))); value = files;
                 } else if (operation.equals("importImage")) value = bridge.imports.stageImage(getContentResolver().openInputStream(uris.get(0)), displayName(uris.get(0)));
                 else if (operation.equals("importPlugin")) value = bridge.imports.stage(getContentResolver().openInputStream(uris.get(0)), displayName(uris.get(0)));
                 else {

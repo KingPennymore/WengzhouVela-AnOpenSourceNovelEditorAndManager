@@ -14906,6 +14906,12 @@
   .settings-error { color:var(--danger);font-size:var(--text-sm);margin:var(--space-1) 0; }
   .settings-error:empty { display:none; }
   .settings-backups { display:flex;flex-wrap:wrap;gap:var(--space-2); }
+  .cloud-note { border:1px solid var(--line);border-radius:var(--radius-md);padding:var(--space-3);background:var(--panel);color:var(--muted);font-size:var(--text-sm);line-height:var(--leading-relaxed); }
+  .cloud-muted { color:var(--muted);font-size:var(--text-sm); }
+  .cloud-actions { display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-3); }
+  .cloud-actions .primary,.cloud-actions .secondary { min-height:40px; }
+  .cloud-check { display:flex;align-items:flex-start;gap:var(--space-2);font-size:var(--text-sm);color:var(--muted);margin:var(--space-3) 0; }
+  .cloud-check input { margin-top:2px; }
   #dialog.settings-dialog .font-settings { border:0;padding:0;margin:0;display:grid;gap:var(--space-2); }
   #dialog.settings-dialog .font-settings legend { display:none; }
   #dialog.settings-dialog .font-settings-preview { font-size:var(--text-md); }

@@ -77,6 +77,8 @@ import {bindTextZoom} from './gestures.mjs';
 import {PluginRuntime} from './plugins.mjs';
 import {PluginUiHost} from './plugin-ui.mjs';
 import {readWorkspaceBackup,prepareBackupRestore,mergeBackupRestore} from './workspace-backup.mjs';
+import {nutstoreSummary,showNutstoreSync,showEncryptedBackup,showEncryptedRestore} from './cloud-sync.mjs';
+import {isEncryptedBackup} from './encrypted-backup.mjs';
 import {createExportDialogs} from './export-dialogs.mjs';
 import {createFileDialogs} from './file-dialogs.mjs';
 import {renderPlainChapters} from './reader-layout.mjs';
@@ -2056,6 +2058,17 @@ $('#quick-chapter-bottom').onclick=()=>jump(chapterPosition(view.state.doc.toStr
 document.querySelectorAll('.quickbar button').forEach(b=>b.addEventListener('mousedown',e=>e.preventDefault()));
 $('#quick-git').onclick=()=>repositoryView.gitDocument();
 $('#quick-appearance').onclick=()=>showAppearance();
+function cloudHost(){
+  return {
+    get workspace(){return workspace;},native,transport,escape:esc,save,saveWorkspace,exportBinary,toast,openModal,closeModal,
+    restore:bytes=>previewBackupRestore(bytes),
+    applyWorkspace:(candidate,receipt)=>{
+      if(!candidate?.documents)throw Error(say('同步结果无效，未改动本地文稿。','The sync result is invalid; local documents were not changed.'));
+      saveWorkspace(candidate);
+      adoptProjectState(candidate,receipt||{});
+    }
+  };
+}
 let settingsOpening=0;
 async function showSettings(group){
   const request=++settingsOpening;
@@ -2073,6 +2086,9 @@ async function showSettings(group){
       },
       palettes:allPalettes,customPalettes,maxPalettes:MAX_CUSTOM_PALETTES,
       canCreateVela:()=>!workspace.documents.some(doc=>documentKind(doc)==='VELA'&&documentPath(doc)!==GLOBAL_VELA_PATH&&configFolder(documentPath(doc))===currentScope()),
+      nutstoreSummary,
+      openNutstoreSync:()=>showNutstoreSync(cloudHost()),
+      openEncryptedBackup:()=>showEncryptedBackup(cloudHost()),
       paletteEditor:(id,from)=>showPaletteEditor(id,from),toast,save,openModal,close:closeModal,
       changed:async(name,value)=>{
         const settings=workspace.settings;
@@ -2130,8 +2146,10 @@ async function showSettings(group){
           // i18n-data: the configuration section key is a stable selector.
           $('[data-vela-section="章节"]')?.click();$('#vela-form [name=titleTemplates]')?.focus();
         });
+        bind('nutstore-sync',()=>showNutstoreSync(cloudHost()));
+        bind('encrypted-backup',()=>showEncryptedBackup(cloudHost()));
         bind('backup-all',()=>exportText('Vela-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(workspace,null,2)).catch(fail));
-        bind('restore-backup',()=>pickBackupFile().then(bytes=>{if(bytes)previewBackupRestore(bytes);}).catch(fail));
+        bind('restore-backup',()=>pickBackupFile().then(bytes=>{if(!bytes)return;if(isEncryptedBackup(bytes)){showEncryptedRestore(bytes,cloudHost());return;}previewBackupRestore(bytes);}).catch(fail));
         bind('snapshots',()=>showSnapshots());
         bind('show-licenses',()=>{
           const licenses=window.WENZHOU_LICENSES||[];
@@ -2312,11 +2330,11 @@ async function copyText(text){if(native)await transport('clipboardWrite',{text})
 /** Current chapter index for the cursor, so dialogs and commands default to the chapter being written. */
 const {showChapterExport,showEpubExport,exportBookHtml,copyCurrentChapter}=createExportDialogs(withState({current,ensureIndex,openModal,closeModal,toast,save,copyText,stylesFor,exportImages,exportTables}));
 async function pickBackupFile(){
-  if(native){const files=await transport('import',{}),file=files?.[0];if(!file)return null;return typeof file.text==='string'?new TextEncoder().encode(file.text):fromBase64(file.data);}
+  if(native){const files=await transport('importBackup',{}),file=files?.[0];if(!file)return null;return typeof file.data==='string'?fromBase64(file.data):new TextEncoder().encode(file.text||'');}
   return new Promise(resolve=>{
     const input=document.createElement('input');
     input.type='file';
-    input.accept='.json,application/json';
+    input.accept='.velabackup,.json,application/json,application/octet-stream';
     input.onchange=async()=>{const file=input.files[0];resolve(file?new Uint8Array(await file.arrayBuffer()):null);};
     input.oncancel=()=>resolve(null);
     input.click();

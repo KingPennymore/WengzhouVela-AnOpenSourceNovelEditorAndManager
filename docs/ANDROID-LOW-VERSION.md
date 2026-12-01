@@ -94,3 +94,10 @@ apksigner sign --ks vela.jks --ks-pass pass:*** --out Vela.apk aligned.apk
 - `flex gap` 需要 Chromium 84，低于 84 的排版间距会退化。
 - `color-mix()` 需要 Chromium 111，仅影响 3 处半透明装饰底色。
 - 未在真机复验旧内核的软键盘与选区菜单行为。
+
+## android.9：坚果云同步与加密备份
+
+- 存储与同步新增“坚果云同步”（WebDAV，应用密码，Android Keystore 保存）和“加密备份”（AES-256-GCM + PBKDF2，30 MiB 上限）。
+- 同步只处理文字文稿和 `.vela` 配置；坚果云上为明文，需要隐私时使用加密备份。豆包云盘仍通过系统分享面板手动上传，不接私有 API。
+- 同步测试使用内存 WebDAV 模拟：首次上传、只传改动文稿、双端冲突副本、第二台设备加入同一云端工作区。
+- 真机待验收：坚果云实际服务器、应用密码撤销、豆包对 `application/octet-stream` 分享的接收情况。
