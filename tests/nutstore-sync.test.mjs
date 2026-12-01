@@ -5,7 +5,7 @@ import {toBase64,fromBase64} from '../web/plugin-package.mjs';
 const memory=new Map();
 globalThis.localStorage={getItem:key=>memory.has(key)?memory.get(key):null,setItem:(key,value)=>memory.set(key,String(value)),removeItem:key=>memory.delete(key),clear:()=>memory.clear()};
 const files=new Map();
-let serial=0;
+let serial=0,failManifestOnce=false;
 const put=(path,bytes)=>{const etag='"e'+(++serial)+'"';files.set(path,{bytes:Uint8Array.from(bytes),etag});return etag;};
 globalThis.window={WenzhouNative:{call:async(operation,raw)=>{
   if(operation!=='nutstoreRequest')throw new Error('unexpected '+operation);
@@ -19,6 +19,7 @@ globalThis.window={WenzhouNative:{call:async(operation,raw)=>{
     return JSON.stringify({ok:true,value:{status:200,etag:file.etag,body:toBase64(file.bytes)}});
   }
   if(data.method==='PUT'){
+    if(path==='vela-sync/manifest.json'&&failManifestOnce){failManifestOnce=false;return JSON.stringify({ok:true,value:{status:412,etag:'',body:''}});}
     const existing=files.get(path);
     if(data.ifMatch&&existing?.etag!==data.ifMatch)return JSON.stringify({ok:true,value:{status:412,etag:'',body:''}});
     if(data.ifNoneMatch==='*'&&existing)return JSON.stringify({ok:true,value:{status:412,etag:'',body:''}});
@@ -99,4 +100,25 @@ test('a changed remote document is downloaded once and not uploaded back with a 
   assert.equal(result.downloaded,1);
   assert.equal(result.uploaded,0);
   assert.equal(workspace.documents.find(item=>item.id==='b')?.text,remoteText);
+});
+
+test('a stale document ETag keeps the local version as a conflict copy instead of aborting',async()=>{
+  const manifest=JSON.parse(new TextDecoder().decode(files.get('vela-sync/manifest.json').bytes));
+  manifest.documents.a.etag='"stale-etag"';
+  put('vela-sync/manifest.json',new TextEncoder().encode(JSON.stringify(manifest)));
+  workspace={...workspace,documents:workspace.documents.map(item=>item.id==='a'?{...item,text:'本地新写的 A',updatedAt:6}:item)};
+  const result=await syncWorkspace({get workspace(){return workspace;},save:()=>true});
+  workspace=result.workspace;
+  assert.equal(result.conflicts,1);
+  const original=workspace.documents.find(item=>item.id==='a');
+  const conflict=workspace.documents.find(item=>item.text==='本地新写的 A');
+  assert.equal(original?.text,'第二版 A');
+  assert.equal(conflict?.path.includes('冲突'),true);
+});
+
+test('a manifest ETag conflict is retried once with a fresh manifest',async()=>{
+  failManifestOnce=true;
+  const result=await syncWorkspace({get workspace(){return workspace;},save:()=>true});
+  assert.equal(result.downloaded,0);
+  assert.equal(result.uploaded,0);
 });

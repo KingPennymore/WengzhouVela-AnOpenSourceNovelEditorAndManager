@@ -91,9 +91,14 @@ async function readDoc(id,entry){
 async function writeDoc(doc,entry){
   const body=encoder.encode(JSON.stringify({format:'vela-sync-doc',version:1,id:doc.id,name:doc.name,path:documentPath(doc),text:doc.text,updatedAt:doc.updatedAt||Date.now(),kind:doc.kind||''}));
   const result=await dav('PUT',`${DOCS_PATH}/${doc.id}.json`,{body,ifMatch:entry?.etag||''});
-  if(result.status===412)throw fail(say('云端文稿刚刚被另一台设备更新，请再同步一次。','A remote document was updated by another device. Sync again.'),'E_CONFLICT');
+  if(result.status===412){
+    // The manifest ETag can be stale after another device wrote the doc but failed to
+    // publish its manifest. Read the current doc so the caller can either accept an
+    // identical copy or preserve both versions as a conflict copy.
+    return {conflict:true,latest:await readDoc(doc.id)};
+  }
   if(![200,201,204].includes(result.status))throw fail(say(`上传文稿“${doc.name}”失败（HTTP ${result.status}）。`,`Could not upload “${doc.name}” (HTTP ${result.status}).`));
-  return result.etag||'';
+  return {conflict:false,etag:result.etag||''};
 }
 function makeTrash(next,doc){
   next.trash=next.trash||[];
@@ -123,7 +128,7 @@ function applyRemote(local,value,next){
 }
 
 /** Run one merge round. Returns counters; the caller saves and adopts the returned workspace. */
-export async function syncWorkspace(host){
+async function syncWorkspaceOnce(host){
   const workspace=host.workspace;
   if(!workspace?.documents)throw fail(say('工作区尚未就绪。','The workspace is not ready.'));
   const localWorkspaceId=workspace.storage?.id||'';
@@ -200,8 +205,19 @@ export async function syncWorkspace(host){
   }
   // Upload before the manifest so a failed manifest write leaves the old revision usable.
   for(const [id,doc] of uploads){
-    etags.set(id,await writeDoc(doc,remoteDocs[id]));
-    changed.add(id);
+    const written=await writeDoc(doc,remoteDocs[id]);
+    if(written.conflict){
+      const latest=written.latest.doc;
+      if(documentPath(latest)===documentPath(doc)&&latest.name===doc.name&&latest.text===doc.text){
+        etags.set(id,written.latest.etag);changed.add(id);continue;
+      }
+      const copy=clone(doc);copy.id=crypto.randomUUID();copy.path=conflictPath(doc.path,paths);copy.name=basename(copy.path);copy.updatedAt=Date.now();copy.remote=null;copy.subscription=null;
+      next.documents.push(copy);byId.set(copy.id,copy);paths.add(documentPath(copy));uploads.set(copy.id,copy);hashes.set(copy.id,await hashDoc(copy));changed.add(copy.id);conflicts++;
+      paths.delete(documentPath(doc));applyRemote(doc,latest,next);paths.add(documentPath(doc));
+      hashes.set(id,await hashDoc(doc));etags.set(id,written.latest.etag);adopted.add(id);changed.add(id);
+      continue;
+    }
+    etags.set(id,written.etag);changed.add(id);
   }
   const documents={};
   for(const doc of next.documents){
@@ -218,6 +234,19 @@ export async function syncWorkspace(host){
   next.treeRevision=(next.treeRevision||0)+1;
   writeState({email:initial.email||'',baseManifest:manifest,baseEtag:etag,lastSyncAt:new Date().toISOString(),lastStats:{uploaded:uploads.size,downloaded,conflicts,deleted,resurrected,skipped}});
   return {workspace:next,changed:[...changed].map(entryId=>({entryId})),removed:[...removed].map(entryId=>({entryId})),uploaded:uploads.size,downloaded,conflicts,deleted,resurrected,skipped,joined,lastSyncAt:manifest.updatedAt};
+}
+
+/**
+ * A 412 means another device wrote the manifest or a document between our read and write.
+ * Retry once with a fresh manifest; real concurrent text edits become conflict copies in
+ * the retry instead of aborting the whole sync.
+ */
+export async function syncWorkspace(host){
+  try{return await syncWorkspaceOnce(host);}
+  catch(error){
+    if(error?.code!=='E_CONFLICT')throw error;
+    return syncWorkspaceOnce(host);
+  }
 }
 
 export async function connectNutstore(email,password){
