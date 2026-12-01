@@ -61,6 +61,7 @@ import {completionExtensions} from './completion.mjs';
 import {syncTextEqual} from './vela-sync.mjs';
 import {initI18n,setLanguage,t,say} from './i18n.mjs';
 import {mountTextImage} from './text-image.mjs';
+import {mountChapterTidy,mapChapterFormats} from './chapter-tidy.mjs';
 import {fullWidthIndent,paragraphNewline} from './indent.mjs';
 import {ProjectService} from './project-service.mjs';
 import {projectBackend} from './project-backend.mjs';
@@ -223,7 +224,7 @@ for(const [location,parent,label] of [['library-sidebar',$('#library'),'插件�
   parent.append(root);
   pluginRoots[location+'-panels']=root;
 }
-const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
+const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','tidy-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
   const element=document.getElementById(id);
   return element?.getAttribute('aria-label')||element?.title||element?.textContent.trim()||id;
 }}])));
@@ -1044,8 +1045,8 @@ function updateEditorVisibility(){
     delete detail.planningOriginal;
   }
   renderDisplayOptions();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
-  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
-  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
+  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
+  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
   if(home){$('#quick-undo').disabled=true;$('#quick-redo').disabled=true;}
   updateAiAssistant();
 }
@@ -1784,6 +1785,7 @@ $('#outline-list').onclick=e=>{const b=e.target.closest('[data-row]');if(b){jump
 $('#chapter-search').oninput=()=>{outlineLimit=200;outlineRevision='';updateStats();};
 $('#export-chapters').onclick=()=>showChapterExport();
 $('#locate-chapter').onclick=()=>{$('#chapter-search').value='';outlineRevision='';updateStats();$('#outline-list .active')?.scrollIntoView({block:'center'});};
+$('#tidy-chapter').onclick=()=>showChapterTidy();
 $('#append-chapter').onclick=()=>{
   const idx=ensureIndex();
   // i18n-data: file names, matching text and editable defaults stay as written
@@ -2290,7 +2292,7 @@ $('#commands').onclick=()=>{
     {name:t('管理样式…'),key:'',run:()=>showStyleManager()}
   ]),
     ...group(t('外观'),[{name:t('自定义配色…'),key:'',run:()=>showPaletteEditor()}]),
-    ...group(t('写作工具'),(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))),
+    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
     ...group(t('界面与快捷键'),shortcuts.map(([id,,key,name])=>({name:t(name),key,run:()=>runAction(id)}))),
     ...group(t('插件'),[...(plugins?.commands.values()||[])].map(command=>({name:command.title,key:command.shortcut||'',run:()=>plugins.execute(command.name)})))
   ];
@@ -2359,6 +2361,51 @@ function showTextImage(selectionText){
     text,chapterText,chapterTitle,
     docName:(doc.name||'').replace(/\.[^.]+$/,''),
     exportBinary,toast,session
+  });
+}
+
+function currentTidyChapter(){
+  const doc=current();
+  if(isPreview||!view||!doc||documentKind(doc)!=='TXT')return null;
+  const full=view.state.doc.toString(),
+    row=view.state.doc.lineAt(view.state.selection.main.head).number-1,
+    section=Writer.sectionAt(ensureIndex(),row),last=view.state.doc.lines,
+    startRow=section.heading?section.row+1:section.bodyRow,
+    endRow=Math.min(last,section.endRow),
+    from=startRow>=last?full.length:view.state.doc.line(startRow+1).from,
+    to=endRow<last?view.state.doc.line(endRow+1).from:full.length;
+  return {doc,full,section,from,to,body:full.slice(from,to),hasNext:endRow<last,title:section.title||doc.name};
+}
+/** Rebuild the current TXT chapter body with paragraph spacing and first-line indents. */
+function showChapterTidy(){
+  const chapter=currentTidyChapter();
+  if(!chapter){toast(say('整理本章目前只支持 TXT 文稿。','Tidy chapter currently supports TXT documents only.'));return;}
+  if(!chapter.body.trim()){toast(say('本章没有可整理的正文。','This chapter has no body text to tidy.'));return;}
+  const session=openModal(say('整理本章','Tidy chapter'),'<div id="chapter-tidy-root"></div>',null,{noSubmit:true});
+  const dialog=$('#dialog');
+  dialog.classList.add('chapter-tidy-dialog');
+  session.onDispose(()=>dialog.classList.remove('chapter-tidy-dialog'));
+  mountChapterTidy($('#chapter-tidy-root'),{
+    body:chapter.body,title:chapter.title,close:closeModal,toast,
+    onApply:(text,result)=>{
+      if(projectLocked)throw Error(t('项目正在提交，请稍后编辑。'));
+      if(current()!==chapter.doc||view.state.doc.toString()!==chapter.full)
+        throw Error(t('文稿已变化，请重新打开整理。'));
+      const formats=formatsOf(view.state),
+        prefix=chapter.section.heading?'\n':'',
+        suffix=chapter.hasNext?'\n\n':'',
+        insert=prefix+text+suffix,
+        mapped=formats&&mapChapterFormats(formats,{bodyFrom:chapter.from,bodyTo:chapter.to,segments:result.segments,prefixLength:prefix.length,newLength:text.length,insertLength:insert.length});
+      view.dispatch({
+        changes:{from:chapter.from,to:chapter.to,insert},
+        effects:mapped?[setFormats.of(mapped)]:[],
+        userEvent:'input.tidy',
+        scrollIntoView:true
+      });
+      if(!save())throw Error(t('保存失败'));
+      toast(say('已整理本章，可用 Ctrl+Z 撤回。','Chapter tidied. Undo with Ctrl+Z.'));
+      closeModal();
+    }
   });
 }
 
@@ -2716,6 +2763,7 @@ async function boot(){try{
     document.querySelectorAll('button').forEach(b=>{if(b.id!=='recover-data')b.disabled=true;});
   }}
 window.wenzhouShowTextImage=showTextImage;
+window.wenzhouShowChapterTidy=showChapterTidy;
 window.wenzhouBack=()=>{
  if(closeAppChoices())return true;
  if($('#dialog').open){closeModal();return true;}

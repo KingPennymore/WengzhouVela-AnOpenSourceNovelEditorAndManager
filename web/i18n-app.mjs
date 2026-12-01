@@ -245,3 +245,19 @@ export const appTranslations={
   '增大字号':'Increase font size',
   '字号和行距只影响当前作品的排版。':'Font size and line spacing apply to this work only.',
 };
+
+Object.assign(appTranslations,{
+  '整理本章…':'Tidy chapter…',
+  '整理本章':'Tidy chapter',
+  '段间空一行':'Blank line between paragraphs',
+  '段首缩进两字':'Two-character first-line indent',
+  '原文':'Before',
+  '整理后':'After',
+  '应用到本章':'Apply to chapter',
+  '（空）':'(empty)',
+  '本章已经整齐。':'This chapter is already tidy.',
+  '整理本章目前只支持 TXT 文稿。':'Tidy chapter currently works on TXT documents only.',
+  '本章没有可整理的正文。':'This chapter has no body text to tidy.',
+  '文稿已变化，请重新打开整理。':'The document changed. Open Tidy chapter again.',
+  '已整理本章，可用 Ctrl+Z 撤回。':'Chapter tidied. Use Ctrl+Z to undo.'
+});

@@ -15130,3 +15130,40 @@
   .text-image-tool { grid-template-columns:minmax(260px,320px) minmax(0,1fr); }
   .text-image-field textarea { min-height:76px; }
 }
+
+/* 整理本章：先预览，应用后仍可用编辑器撤回。 */
+#dialog.chapter-tidy-dialog {
+  width:min(1080px,calc(100vw - 32px));
+  height:fit-content;
+  max-height:calc(var(--app-height,100dvh) - 24px);
+  padding:0;
+}
+#dialog.chapter-tidy-dialog #dialog-form { height:auto;max-height:inherit; }
+#dialog.chapter-tidy-dialog .dialog-heading { flex:none;padding:var(--space-4) var(--space-5); }
+#dialog.chapter-tidy-dialog #dialog-body { display:flex;flex-direction:column;flex:0 1 auto;min-height:0;overflow:auto;padding:0 var(--space-4) var(--space-4); }
+#dialog.chapter-tidy-dialog .dialog-actions { display:none; }
+#chapter-tidy-root { display:flex;flex:none;flex-direction:column;min-height:0; }
+.chapter-tidy-tool { display:flex;flex:none;flex-direction:column;gap:var(--space-2);min-height:0; }
+.chapter-tidy-title { margin:0;overflow:hidden;color:var(--muted);font-size:var(--text-xs);text-overflow:ellipsis;white-space:nowrap; }
+.chapter-tidy-options { display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-4); }
+.chapter-tidy-options label { display:inline-flex;flex-direction:row;align-items:center;gap:var(--space-2);min-height:var(--control);font-size:var(--text-xs);white-space:nowrap; }
+.chapter-tidy-options input { flex:none; }
+.chapter-tidy-stats { margin-left:auto;color:var(--muted);font-size:var(--text-xs); }
+.chapter-tidy-preview { display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2);flex:none;height:clamp(260px,42vh,520px);min-height:0; }
+.chapter-tidy-preview section { display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--radius);background:var(--soft); }
+.chapter-tidy-preview h3 { flex:none;margin:0;padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--hairline);font-size:var(--text-xs);font-weight:600; }
+.chapter-tidy-preview pre { flex:1;min-height:0;margin:0;padding:var(--space-3);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:var(--text-sm);line-height:1.8;overscroll-behavior:contain; }
+.chapter-tidy-actions { display:flex;justify-content:flex-end;gap:var(--space-2);flex-wrap:wrap; }
+.chapter-tidy-actions button { flex:none; }
+@media (max-width:760px) {
+  #dialog.chapter-tidy-dialog { width:100%;height:100%;max-height:100%;margin:0;border-radius:0; }
+  #dialog.chapter-tidy-dialog #dialog-form { height:100%;max-height:100%; }
+  #dialog.chapter-tidy-dialog #dialog-body { flex:1;overflow:auto;padding:0 var(--space-3) var(--space-4); }
+  #chapter-tidy-root { flex:1; }
+  .chapter-tidy-tool { flex:1;height:auto;min-height:0; }
+  .chapter-tidy-stats { flex-basis:100%;margin-left:0; }
+  .chapter-tidy-preview { flex:1;height:auto;min-height:240px;grid-template-columns:1fr; }
+  .chapter-tidy-preview section { min-height:0;max-height:none; }
+  .chapter-tidy-actions { margin-top:auto;justify-content:stretch; }
+  .chapter-tidy-actions button { flex:1; }
+}
