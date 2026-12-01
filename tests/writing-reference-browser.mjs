@@ -53,6 +53,13 @@ try{
   await page.locator('#writing-center').click();
   await page.waitForSelector('.cm-line.vela-format-center');
   assert.equal(await page.locator('#writing-center').getAttribute('aria-pressed'),'true');
+  await page.evaluate(()=>window.wenzhouSave());
+  await page.waitForFunction(()=>{
+    const workspace=JSON.parse(localStorage.getItem('wenzhou.workspace'));
+    const config=workspace.documents.find(doc=>(doc.path||doc.name)==='.vela');
+    const value=config&&JSON.parse(config.text).richText?.documents?.['正文.txt'];
+    return !!value?.blocks?.some(block=>block.type==='align'&&block.value==='center');
+  });
   await page.locator('#writing-center').click();
   await page.waitForFunction(()=>document.querySelectorAll('.cm-line.vela-format-center').length===0);
   assert.equal(await page.locator('#writing-center').getAttribute('aria-pressed'),'false');
