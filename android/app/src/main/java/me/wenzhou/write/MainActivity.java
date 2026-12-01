@@ -30,6 +30,7 @@ import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -49,6 +50,11 @@ public final class MainActivity extends Activity {
     private Insets systemInsets = Insets.NONE;
     private final java.util.List<android.graphics.Rect> cutouts = new java.util.ArrayList<>();
     private boolean keyboardVisible, pageReady, pageVisible;
+    /** 低版本安卓兼容：Chromium 88 是文舟完整界面（:is()、inset、flex gap）能正常排版的下限。 */
+    private static final int MIN_WEBVIEW = 88;
+    private String webViewVersion = "";
+    private int webViewMajor;
+    private int renderCrashes;
     private String pickerId, pickerOperation;
     private JSONObject pickerData;
 
@@ -102,6 +108,9 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportZoom(false); settings.setBuiltInZoomControls(false); settings.setDisplayZoomControls(false);
         settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setDatabaseEnabled(true);
+        // Android 10 起系统会强制深色改写网页配色；文舟自己管理主题，这里显式关掉，避免旧机型上配色错乱。
+        if (Build.VERSION.SDK_INT >= 29) settings.setForceDark(WebSettings.FORCE_DARK_OFF);
         web.setOnGenericMotionListener((view, event) -> { float factor = TextZoom.factor(event); if (factor == 1) return false; web.evaluateJavascript("window.wenzhouNativeScale&&window.wenzhouNativeScale(" + factor + ")", null); return true; });
         web.setBackgroundColor(launch);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -136,6 +145,22 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageCommitVisible(WebView view, String url) { showPage(); }
             @Override public void onPageFinished(WebView view, String url) { if (PAGE.equals(url)) { pageReady = true; publishEnvironment(); } showPage(); }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // 低内存机型上系统会杀掉 WebView 渲染进程，默认表现是整页空白。文稿已自动保存，这里重建页面继续写。
+                if (isFinishing() || isDestroyed()) return true;
+                renderCrashes++;
+                if (renderCrashes > 1) {
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("编辑器进程被系统回收")
+                        .setMessage("这台设备内存偏紧，文稿已经自动保存，重新打开后可以接着写。")
+                        .setPositiveButton("重新打开", (dialog, which) -> recreate())
+                        .setNegativeButton("退出", (dialog, which) -> finish())
+                        .show();
+                } else {
+                    root.postDelayed(MainActivity.this::recreate, 300);
+                }
+                return true;
+            }
         });
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -149,13 +174,12 @@ public final class MainActivity extends Activity {
         });
         publishEnvironment(); ViewCompat.requestApplyInsets(root);
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
-        web.loadUrl(PAGE);
         android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
-        if (provider != null) {
-            try {
-                if (Integer.parseInt(provider.versionName.split("\\.")[0]) < 105) new AlertDialog.Builder(this).setTitle("请更新系统 WebView").setMessage("文舟需要 Chromium 105 或更新版本的 Android System WebView。").setPositiveButton("确定", (dialog, which) -> {}).show();
-            } catch (NumberFormatException ignored) { }
-        }
+        if (provider != null && provider.versionName != null) webViewVersion = provider.versionName;
+        // 厂商 WebView（例如华为的 11.1.5.315）版本号不是 Chromium 号，只能从 UA 的 Chrome/xx 取真实内核版本。
+        webViewMajor = chromiumMajor(settings.getUserAgentString());
+        web.loadUrl(PAGE);
+        if (webViewMajor > 0 && webViewMajor < MIN_WEBVIEW && !warningAcknowledged()) showWebViewWarning();
     }
     private static WebResourceResponse blocked() { return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0])); }
     private WebResourceResponse embeddedHtml(Uri uri) {
@@ -202,6 +226,7 @@ public final class MainActivity extends Activity {
                 .put("right", rect.right / density).put("bottom", rect.bottom / density));
         } catch (org.json.JSONException impossible) { return; }
         try { environment = new JSONObject().put("platform", "android").put("version", versionName()).put("credentialStore", "Android Keystore")
+            .put("webView", webViewVersion).put("webViewMajor", webViewMajor)
             .put("cutouts", cutoutRects)
             .put("dark", dark).put("top", systemInsets.top / density).put("bottom", keyboardVisible ? 0 : systemInsets.bottom / density)
             .put("left", systemInsets.left / density).put("right", systemInsets.right / density).toString(); }
@@ -225,6 +250,44 @@ public final class MainActivity extends Activity {
         launchDark = "dark".equals(theme) || !"light".equals(theme) && system;
         return veiled(color(saved.getString(launchDark ? "night" : "light", null), launchDark ? DARK : LIGHT), launchDark);
     }
+    /** 从 User-Agent 的 Chrome/xx 取真实 Chromium 内核号；取不到返回 0（不弹提示）。 */
+    private static int chromiumMajor(String userAgent) {
+        if (userAgent == null) return 0;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("Chrome/(\\d+)").matcher(userAgent);
+        if (!match.find()) return 0;
+        try { return Integer.parseInt(match.group(1)); } catch (NumberFormatException ignored) { return 0; }
+    }
+
+    /** 同一个 WebView 版本点过「仍然打开」后不再重复提示。 */
+    private boolean warningAcknowledged() {
+        return webViewVersion.equals(getSharedPreferences("appearance", MODE_PRIVATE).getString("webViewAcknowledged", ""));
+    }
+
+    private void showWebViewWarning() {
+        new AlertDialog.Builder(this)
+            .setTitle("系统 WebView 版本偏低")
+            .setMessage("当前内核 Chromium " + webViewMajor + (webViewVersion.isEmpty() ? "" : "（WebView " + webViewVersion + "）") + "。文舟的完整界面在 Chromium " + MIN_WEBVIEW + " 以上最稳，旧内核下个别面板可能排版错位。\n\n可以先去应用商店更新「Android System WebView」，也可以直接继续使用。")
+            .setPositiveButton("仍然打开", (dialog, which) -> getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("webViewAcknowledged", webViewVersion).apply())
+            .setNeutralButton("去更新", (dialog, which) -> openWebViewUpdate())
+            .setNegativeButton("退出", (dialog, which) -> finish())
+            .show();
+    }
+
+    private void openWebViewUpdate() {
+        Intent[] candidates = {
+            new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview")),
+            new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.android.chrome")),
+            new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview")),
+            new Intent("android.settings.WEBVIEW_SETTINGS")
+        };
+        for (Intent intent : candidates) {
+            try {
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) { }
+        }
+    }
+
     private void showPage() {
         if (pageVisible) return;
         pageVisible = true; root.invalidate();
@@ -262,6 +325,25 @@ public final class MainActivity extends Activity {
     private String versionName() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception unavailable) { return ""; } }
     void dispatchDownload(String detail) {
         runOnUiThread(() -> { if (!isFinishing() && web != null && pageReady) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('wenzhouDownload',{detail:" + detail + "}))", null); });
+    }
+    void shareFile(String name, String mime, String data) throws Exception {
+        if (name == null || !name.matches("[A-Za-z0-9._()\\-\\u4e00-\\u9fff ]{1,160}") || name.contains("..")) throw new IOException("备份文件名无效。");
+        if (mime == null || !mime.matches("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) throw new IOException("备份文件类型无效。");
+        byte[] bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+        if (bytes.length < 1 || bytes.length > 32 * 1024 * 1024) throw new IOException("备份文件无效或超过 32 MB。");
+        File folder = new File(getCacheDir(), "backups"); if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("无法创建临时备份目录。");
+        File file = new File(folder, name); WorkspaceFiles.atomic(file, bytes);
+        Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".updates", file);
+        java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
+        runOnUiThread(() -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, "分享加密备份"));
+                result.complete(true);
+            } catch (Exception error) { result.completeExceptionally(new IOException("没有找到可以接收备份的应用。", error)); }
+        });
+        result.get(20, java.util.concurrent.TimeUnit.SECONDS);
     }
     void openExternal(String url) throws Exception {
         java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
@@ -335,6 +417,9 @@ public final class MainActivity extends Activity {
                         stream.write(output); stream.flush();
                     }
                     value = true;
+                } else if (operation.equals("importBackup")) {
+                    byte[] bytes = documentBytes(uris.get(0), 32 * 1024 * 1024); JSONArray files = new JSONArray();
+                    files.put(new JSONObject().put("name", displayName(uris.get(0))).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))); value = files;
                 } else if (operation.equals("importImage")) value = bridge.imports.stageImage(getContentResolver().openInputStream(uris.get(0)), displayName(uris.get(0)));
                 else if (operation.equals("importPlugin")) value = bridge.imports.stage(getContentResolver().openInputStream(uris.get(0)), displayName(uris.get(0)));
                 else {

@@ -29,6 +29,7 @@ export function mountSettings(root,host,{group}={}){
     item('appearance','language','segmented',t('语言'),'',{options:[{value:'zh-CN',label:t('简体中文')},{value:'en',label:'English'}]}),
     item('editing','fontSize','number',t('文字字号'),'',{min:10,max:40}),
     item('editing','richText','switch',t('TXT 格式工具'),t('粗体、着重号、注音、插图和样式；格式保存在作品配置 .vela 中，TXT 正文不变。')),
+    item('editing','longDocPlain','switch',t('长文只高亮可见区域'),t('超过 6 万字的 Markdown 只解析屏幕内文字，输入更跟手；关闭则全文着色。'),{default:true}),
     item('editing','novelLineNumbers','switch',t('小说模式显示行号')),
     item('terms','autoNouns','switch',t('正文名词候选补全'),t('本地推测人名、地名等候选，不自动加入术语库。'),{default:true}),
     item('terms','highlightTerms','switch',t('正文术语高亮与释义'),say('显示术语库中的释义。','Show definitions from the glossary.')),
@@ -45,7 +46,7 @@ export function mountSettings(root,host,{group}={}){
     if(id==='chapters')return t((host.preference?.('countMode')??settings.writer.countMode)==='letters'?'仅文字与数字':'非空白字符（含标点）');
     if(id==='reading')return t({scroll:'上下滑动',pages:'左右翻页',double:'双页阅读'}[settings.readingMode]||'上下滑动');
     if(id==='terms'){const count=[settings.autoNouns!==false,settings.highlightTerms,settings.glossaryPanel].filter(Boolean).length;return say(`${count} 项已开启`,`${count} enabled`);}
-    if(id==='storage')return say(`${host.workspace.documents.length} 个文件`,`${host.workspace.documents.length} files`);
+    if(id==='storage')return [say(`${host.workspace.documents.length} 个文件`,`${host.workspace.documents.length} files`),host.nutstoreSummary?.()].filter(Boolean).join(' · ');
     if(id==='ai')return settings.ai?.enabled?[t(preset(settings.ai.provider).name),settings.ai.models?.extract].filter(Boolean).join(' · '):say('未启用','Disabled');
     if(id==='about')return host.version;
     return '';
@@ -63,8 +64,8 @@ export function mountSettings(root,host,{group}={}){
     if(id==='chapters')return settingRow({name:say('章节识别','Chapter recognition'),help:t('自动识别标准中英章节标题；额外模板保存在工作区 .vela 配置中。'),control:action('edit-chapter-templates',t('编辑标题模板'))});
     if(id==='reading')return `<details><summary>${say('高级','Advanced')}</summary>${action('edit-global-vela',t('编辑全局 .vela'))}</details>`;
     if(id==='ai')return `<div class="ai-settings" id="ai-settings">${t('正在读取…')}</div>`;
-    if(id==='storage')return settingRow({name:t('创建 .vela 配置'),help:say('保存当前作品的阅读列表与排版配置。','Save reading order and layout for this work.'),control:action('create-vela',t('创建 .vela 配置'))})+settingRow({name:t('清除冗余文件'),help:say('检查并确认后清理同步产生的冗余文件。','Review redundant sync files before removing them.'),control:action('cleanup-redundant',t('清除冗余文件'))});
-    if(id==='about')return `<div class="settings-backups">${action('backup-all',t('导出全部文稿备份'))}${action('restore-backup',t('恢复文稿备份'))}</div><div class="ui-list-row"><strong>Vela ${esc(host.version)}</strong><span>${t('开源小说创作 / 阅读工具')}</span></div>${host.native?action('check-updates',t('检查更新')):''}${action('show-licenses',t('查看开源许可'))}${action('show-guide',t('查看使用指南'))}${action('show-privacy',t('查看隐私政策'))}`;
+    if(id==='storage')return settingRow({name:say('坚果云同步','Nutstore sync'),help:say('填写账号和应用密码，在手机之间同步文字文稿和 .vela 配置；附件不参与同步。','Sync text documents and .vela settings between phones with an app password. Attachments are not synced.'),control:action('nutstore-sync',say('设置与同步','Set up'))})+settingRow({name:say('加密备份','Encrypted backup'),help:say('生成 AES-256 加密备份，可分享到豆包云盘；换设备时用密码恢复。','Create an AES-256 encrypted backup for Doubao Cloud; restore it with the password.'),control:action('encrypted-backup',say('生成备份','Create'))})+settingRow({name:t('创建 .vela 配置'),help:say('保存当前作品的阅读列表与排版配置。','Save reading order and layout for this work.'),control:action('create-vela',t('创建 .vela 配置'))})+settingRow({name:t('清除冗余文件'),help:say('检查并确认后清理同步产生的冗余文件。','Review redundant sync files before removing them.'),control:action('cleanup-redundant',t('清除冗余文件'))});
+    if(id==='about')return `<div class="settings-backups">${action('backup-all',t('导出全部文稿备份'))}${action('restore-backup',say('恢复备份（含加密）','Restore backup'))}${action('snapshots',t('本地快照'))}</div><div class="ui-list-row"><strong>Vela ${esc(host.version)}</strong><span>${t('开源小说创作 / 阅读工具')}</span></div>${host.native?action('check-updates',t('检查更新')):''}${action('show-licenses',t('查看开源许可'))}${action('show-guide',t('查看使用指南'))}${action('show-privacy',t('查看隐私政策'))}`;
     return '';
   };
   function remember(){

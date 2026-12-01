@@ -2,6 +2,7 @@ import {t} from './i18n.mjs';
 import {SearchQuery,setSearchQuery,openSearchPanel} from '@codemirror/search';
 import {native,transport} from './platform.mjs';
 import {inlineMarkup,lineMarkup} from './markdown-tools.mjs';
+import {toggleAlign} from './rich-text-editor.mjs';
 /**
  * Where the horizontal bar goes: centred above the selection, kept inside `bounds` (whose top is the bottom of the
  * editor's toolbar). `pinned` when there is no room above the selection, so the bar sits just below that toolbar.
@@ -243,6 +244,13 @@ export function bindSelectionMenu({getView,getDoc,addGlossary,extraItems=()=>[],
         }
       });
     if(!s.input)add(t('加入词库'),s=>addGlossary(s.text));
+    // TXT formatting normally lives in its toolbar; when those tools are hidden, keep paragraph
+    // centering one tap away from the selection instead of making the writer enable a setting first.
+    if(s.view&&s.editable&&document.querySelector('#format-tools')?.hidden&&/\.txt$/i.test(getDoc()?.name||''))
+      add(t('居中'),s=>{
+        restore(s);
+        toggleAlign(s.view,'center');
+      },true);
     for(const extra of extraItems(s))add(extra.label,()=>extra.run());
     // Formatting commands already on a visible toolbar are not repeated here.
     const toolbar=!document.querySelector('#markdown-tools')?.hidden;

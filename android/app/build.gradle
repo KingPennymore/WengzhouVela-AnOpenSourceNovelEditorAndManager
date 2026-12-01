@@ -8,8 +8,8 @@ android {
         applicationId 'me.wenzhou.write'
         minSdk 26
         targetSdk 36
-        versionCode 1090909
-        versionName '0.9.9.9-android.1'
+        versionCode 1090912
+        versionName '0.9.9.9-android.12-compat'
         testInstrumentationRunner 'me.wenzhou.write.PortInstrumentation'
     }
     buildTypes {
@@ -33,11 +33,14 @@ android {
 dependencies {
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'androidx.core:core:1.16.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }
 
 def prepareEditor = tasks.register('prepareEditor', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'node', 'scripts/build-android.mjs', '--assets-only'
+    // 安卓端默认按 Chromium 88 产出前端，覆盖停留在旧系统 WebView 的低版本设备。
+    environment 'VELA_WEB_TARGET', System.getenv('VELA_WEB_TARGET') ?: 'chrome88'
     inputs.property 'velaBuildFlavor', System.getenv('VELA_BUILD_FLAVOR') ?: 'full'
     inputs.dir '../../web'
     inputs.dir '../../vendor/acode-writer/src'
@@ -45,8 +48,16 @@ def prepareEditor = tasks.register('prepareEditor', Exec) {
     inputs.dir '../../vendor/wasmtex'
     inputs.dir '../../vendor/jieba'
     inputs.dir '../../components'
-    inputs.files '../../windows/git-host.mjs', '../../package.json', '../../package-lock.json', '../../scripts/build-android.mjs', '../../scripts/build.mjs', '../../scripts/tex-assets.mjs', '../../scripts/frontend-state.mjs', '../../scripts/build-guide.mjs', '../../scripts/package-ebook-component.mjs', '../../docs/USER-GUIDE.md', '../../vendor/acode/LICENSE', '../../vendor/acode-writer/LICENSE'
+    inputs.files '../../windows/git-host.mjs', '../../package.json', '../../package-lock.json', '../../scripts/build-android.mjs', '../../scripts/build.mjs', '../../scripts/css-compat.mjs', '../../scripts/tex-assets.mjs', '../../scripts/frontend-state.mjs', '../../scripts/build-guide.mjs', '../../scripts/package-ebook-component.mjs', '../../docs/USER-GUIDE.md', '../../vendor/acode/LICENSE', '../../vendor/acode-writer/LICENSE'
     inputs.file '../APACHE-2.0.txt'
     outputs.dir 'src/main/assets/web'
 }
-tasks.named('preBuild').configure { dependsOn prepareEditor }
+def compatLayer = tasks.register('compatLayer', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'node', 'scripts/compat-post.mjs'
+    inputs.dir 'src/main/assets/web'
+    inputs.files '../../scripts/compat-post.mjs', '../../scripts/css-compat.mjs', '../../web/compat/polyfills.js', '../../web/compat/boot-guard.js'
+    outputs.upToDateWhen { false }
+    mustRunAfter prepareEditor
+}
+tasks.named('preBuild').configure { dependsOn prepareEditor, compatLayer }

@@ -7,6 +7,7 @@ import {documentPath} from './workspace.mjs';
 import {parseV2,effectiveVela,effectiveFileVela,itemId} from './vela-v2.mjs';
 import {parseDocumentVela,sidecarText,readSidecar,resolveSidecar,resolveRecord,sidecarPath,MAX_SIDECAR_CHARS,MAX_VELA_CHARS} from './rich-text.mjs';
 import {createVela} from './vela-v2.mjs';
+import {sanitizeChapterSummary,summaryMap} from './chapter-notes.mjs';
 export {createVela,createVelaV2,effectiveVela,configStyles} from './vela-v2.mjs';
 export const readable=doc=>['TXT','MD','HTML','CSV','TEX','CODE','PDF','VODT','PLUGIN'].includes(documentKind(doc));
 export const GLOBAL_VELA_PATH='.global.vela';
@@ -437,34 +438,67 @@ export function positionUpdate(workspace,doc,entry,createGlobal){
   return {doc:target,text:velaText(config)};
 }
 
-/** Stores the format record of the TXT at `path` in the nearest work .vela, creating one in its folder if needed. */
-export function addFormatRecord(workspace,path,record){
+/** Finds or creates the nearest work .vela covering `path`; returns null when the file is not a work configuration. */
+function workVelaFor(workspace,path,{create=false,dropChapters=false}={}){
   const homes=workspace.documents.filter(doc=>doc.name==='.vela'&&documentPath(doc)!==GLOBAL_VELA_PATH).map(doc=>({doc,folder:configFolder(documentPath(doc))})).filter(item=>!item.folder||path.startsWith(item.folder+'/')).sort((a,b)=>b.folder.length-a.folder.length);
   let home=homes[0],config;
   if(home){
     try{
       config=parseVela(home.doc.text);
     }catch{
-      return false;
+      return null;
     }
-    if(config.kind!=='workspace')return false;
+    if(config.kind!=='workspace')return null;
+    return {...home,config,created:false};
   }
-  else{
-    const folder=configFolder(path);
-    config=createVela(folder?folder.split('/').at(-1):'内部文件夹'); // i18n-data: The default workspace name becomes configuration data.
-    delete config.reading.items;
-    delete config.chapters;
-    delete config.editor;
-    const doc=newDocument('.vela','');
-    doc.path=(folder?folder+'/':'')+'.vela';
-    workspace.documents.push(doc);
-    home={doc,folder};
-  }
+  if(!create)return null;
+  const folder=configFolder(path);
+  config=createVela(folder?folder.split('/').at(-1):'内部文件夹'); // i18n-data: The default workspace name becomes configuration data.
+  delete config.reading.items;
+  delete config.editor;
+  if(dropChapters)delete config.chapters;
+  const doc=newDocument('.vela','');
+  doc.path=(folder?folder+'/':'')+'.vela';
+  workspace.documents.push(doc);
+  return {doc,folder,config,created:true};
+}
 
-  const key=path.slice(home.folder?home.folder.length+1:0);
+/** Stores the format record of the TXT at `path` in the nearest work .vela, creating one in its folder if needed. */
+export function addFormatRecord(workspace,path,record){
+  const home=workVelaFor(workspace,path,{create:true,dropChapters:true});
+  if(!home)return false;
+  const {config,doc,folder}=home,key=path.slice(folder?folder.length+1:0);
   config.version=3;
   config.richText={...config.richText,documents:{...config.richText?.documents,[key]:record}};
-  home.doc.text=velaText(config);
-  home.doc.updatedAt=Date.now();
+  doc.text=velaText(config);
+  doc.updatedAt=Date.now();
   return true;
+}
+
+/** Chapter summaries of one TXT from the nearest work .vela, keyed by chapter-notes.chapterKey. */
+export function chapterSummaries(workspace,doc){
+  const project=projectConfig(workspace,doc),summaries=project?.config?.chapters?.summaries;
+  if(!summaries||typeof summaries!=='object')return {};
+  const key=documentPath(doc).slice(project.folder?project.folder.length+1:0);
+  return summaryMap(summaries[key]);
+}
+
+/** Writes or clears one chapter summary in the nearest work .vela, creating the work configuration if needed. */
+export function setChapterSummary(workspace,doc,{key,title,summary}={}){
+  if(!doc||documentKind(doc)!=='TXT'||typeof key!=='string'||!key)return null;
+  const path=documentPath(doc),home=workVelaFor(workspace,path,{create:true});
+  if(!home)return null;
+  const relative=path.slice(home.folder?home.folder.length+1:0),
+    chapters={...(home.config.chapters||{})},
+    all={...summaryMap(chapters.summaries)},
+    file={...summaryMap(all[relative])},
+    clean=sanitizeChapterSummary(summary);
+  if(clean)file[key]={title:String(title??'').trim().slice(0,200),summary:clean,updatedAt:Date.now()};
+  else delete file[key];
+  if(Object.keys(file).length)all[relative]=file;else delete all[relative];
+  if(Object.keys(all).length)chapters.summaries=all;else delete chapters.summaries;
+  home.config.chapters=chapters;
+  home.doc.text=velaText(home.config);
+  home.doc.updatedAt=Date.now();
+  return {doc:home.doc,created:home.created,relative};
 }

@@ -238,6 +238,7 @@ export {dictionary};
 Object.assign(dictionary,{'隐私政策':'Privacy policy','补全与术语':'Completion and terminology','章节与字数':'Chapters and counting','存储与同步':'Storage and sync','备份与关于':'Backup and about','主题':'Theme'});
 
 Object.assign(dictionary,{'＋ 自定义':'+ Custom','格式工具':'Formatting tools','跳转':'Jump','已保存':'Saved','保存失败':'Save failed'});
+Object.assign(dictionary,{'排版':'Layout','字号与行距':'Font size and line spacing','本地快照':'Local snapshots'});
 
 Object.assign(dictionary,{'继续写作':'Continue writing','今日字数':'Written today','开始你的第一篇文稿':'Start your first manuscript','新建文稿，或从设备导入已有文件。':'Create a manuscript or import files from your device.','文件统计':'File statistics','最近文稿':'Recent manuscripts'});
 
@@ -273,3 +274,22 @@ Object.assign(dictionary,{
 });
 
 Object.assign(dictionary,{'AI 输出达到长度上限，请减少所选章节或更换非思考模型后重试。':'AI output reached its limit. Select fewer chapters or switch to a non-thinking model and retry.'});
+
+Object.assign(dictionary,{
+  '长文只高亮可见区域':'Highlight only the visible part of long documents',
+  '超过 6 万字的 Markdown 只解析屏幕内文字，输入更跟手；关闭则全文着色。':'Markdown over 60k characters parses only what is on screen so typing stays responsive; turn off to color the whole document.',
+  '长文模式：只高亮屏幕内文字，滚动时补齐；可在设置中关闭。':'Long-document mode: only on-screen text is highlighted and filled in as you scroll. You can turn it off in Settings.'
+});
+
+
+Object.assign(dictionary,{
+  '写作资料':'Writing reference',
+  '词典':'Glossary',
+  '打开关系网':'Open relationships',
+  '＋ 新建关系图':'+ New relationship file',
+  '＋ 新建术语库':'+ New glossary',
+  '居中当前段落或选区':'Center the current paragraph or selection',
+  '打开人物档案':'Open character profiles',
+  '打开词典':'Open glossary',
+  '收起写作资料':'Hide writing reference'
+});

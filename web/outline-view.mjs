@@ -13,6 +13,7 @@ import {mountPlanningUi} from './planning-ui.mjs';
 import {renderOutlineGraph} from './outline-graph.mjs';
 import {icon} from './icons.mjs';
 import {t} from './i18n.mjs';
+import {avatarFromFile,normalizeProfile,splitAliases,PROFILE_MAX} from './character-profile.mjs';
 const pages=new Map(),viewState=()=>({selected:null,collapsed:new Set(),detailOpen:false});
 export function selectOutlineNode(id,node,collection='outline'){
   const page=pages.get(id)||{views:{outline:viewState(),relations:viewState()}};
@@ -277,7 +278,7 @@ export function renderOutline(options){
     cancelPlanningClose(box);
     box.hidden=!n||!state.detailOpen;
     if(!n||!state.detailOpen)return;
-    const fields=['title','summary','detail','status','color','tags'],
+    const fields=['title','summary','detail','status','color','tags','role','aliases','profile','avatar'],
       base=JSON.stringify(Object.fromEntries(fields.map(k=>[k,n[k]]))),
       key=doc.id+'/'+page.mode+'/'+id,
       draft=options.nodeDrafts?.[key]||(page.mode==='outline'?options.nodeDrafts?.[doc.id+'/'+id]:null),
@@ -288,10 +289,30 @@ export function renderOutline(options){
       blocked.add(child);
       todo.push(child);
     }
+    let avatarValue=shown.avatar||'';
+    const profileItems=Array.isArray(shown.profile)&&shown.profile.length?shown.profile:[{label:'',value:''}],
+      characterProfile=page.mode==='relations'?`<section class="character-profile" aria-label="${t('人物档案')}">
+          <div class="character-profile-head">
+            <span class="character-avatar" data-avatar-preview>${shown.avatar?`<img src="${esc(shown.avatar)}" alt="${t('头像')}">`:`<b data-user-content>${esc([...shown.title].slice(0,2).join(''))}</b>`}</span>
+            <div class="character-profile-actions">
+              <label class="character-avatar-pick">${t(shown.avatar?'更换头像':'添加头像')}<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar aria-label="${t(shown.avatar?'更换头像':'添加头像')}"></label>
+              ${shown.avatar?`<button type="button" data-avatar-clear>${t('移除头像')}</button>`:''}
+              <small data-avatar-status role="status" aria-live="polite"></small>
+            </div>
+          </div>
+          <label>${t('身份')}<input name="role" value="${esc(shown.role||'')}" placeholder="${t('例如：主角、反派')}"></label>
+          <label>${t('别名')}<input name="aliases" value="${esc((shown.aliases||[]).join('，'))}" placeholder="${t('多个别名用逗号分隔')}"></label>
+          <h3>${t('自定义条目')}</h3>
+          <div class="character-entries" data-character-entries>${profileItems.map(item=>`<div class="character-entry" data-profile-row>
+              <input data-entry-label value="${esc(item.label||'')}" placeholder="${t('标签')}" aria-label="${t('标签')}">
+              <input data-entry-value value="${esc(item.value||'')}" placeholder="${t('说明')}" aria-label="${t('说明')}">
+              <button type="button" data-remove-entry aria-label="${t('删除条目')}">×</button></div>`).join('')}</div>
+          <button type="button" data-add-entry ${profileItems.length>=PROFILE_MAX?'disabled':''}>${t('添加条目')}</button>
+        </section>`:'';
     box.innerHTML=`<div class="outline-detail-surface">
         <button data-close>${t('关闭')}</button>
         <form>
-          <label>${t('标题')}<input name="title" value="${esc(shown.title)}"></label>
+          <label>${t('标题')}<input name="title" value="${esc(shown.title)}"></label>${characterProfile}
           <label>${t('概要')}<textarea name="summary" rows="2">${esc(shown.summary||'')}</textarea></label>
           <label>${t('详情')}<textarea name="detail" rows="6">${esc(shown.detail||'')}</textarea></label>
           <div class="outline-markdown">${markdown(shown.detail||'')}</div>${page.mode==='outline'
@@ -321,17 +342,84 @@ export function renderOutline(options){
     };
     if(box.querySelector('[data-jump]'))box.querySelector('[data-jump]').onclick=()=>options.onJump?.(n);
     if(page.mode==='relations')box.querySelector('[data-jump-term]').onclick=bindRelationGlossary({root,node:n,options,change,escape:esc});
-    const form=box.querySelector('form');
-    form.oninput=()=>{
-      if(!options.nodeDrafts)return;
-      options.nodeDrafts[key]={base,fields:Object.fromEntries(fields.map(k=>[k,k==='tags'?form.elements.tags.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean):form.elements[k].value]))};
-      options.onDraftChange?.();
+    const form=box.querySelector('form'),
+      profileRows=()=>[...box.querySelectorAll('[data-profile-row]')].map(row=>({label:row.querySelector('[data-entry-label]')?.value||'',value:row.querySelector('[data-entry-value]')?.value||''})),
+      collectFields=()=>({
+        title:form.elements.title.value,
+        summary:form.elements.summary.value,
+        detail:form.elements.detail.value,
+        status:form.elements.status.value,
+        color:form.elements.color.value,
+        tags:form.elements.tags.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
+        role:form.elements.role?.value||'',
+        aliases:splitAliases(form.elements.aliases?.value||''),
+        avatar:avatarValue,
+        profile:normalizeProfile(profileRows())
+      }),
+      saveDraft=()=>{
+        if(!options.nodeDrafts)return;
+        options.nodeDrafts[key]={base,fields:collectFields()};
+        options.onDraftChange?.();
+      };
+    form.oninput=saveDraft;
+    const bindEntry=button=>{
+        button.onclick=()=>{
+          button.closest('[data-profile-row]')?.remove();
+          updateAddEntry();
+          saveDraft();
+        };
+      },
+      updateAddEntry=()=>{
+        const button=box.querySelector('[data-add-entry]');
+        if(button)button.disabled=box.querySelectorAll('[data-profile-row]').length>=PROFILE_MAX;
+      },
+      addEntry=()=>{
+        if(box.querySelectorAll('[data-profile-row]').length>=PROFILE_MAX)return;
+        const row=document.createElement('div');
+        row.className='character-entry';
+        row.dataset.profileRow='';
+        row.innerHTML=`<input data-entry-label placeholder="${t('标签')}" aria-label="${t('标签')}"><input data-entry-value placeholder="${t('说明')}" aria-label="${t('说明')}"><button type="button" data-remove-entry aria-label="${t('删除条目')}">×</button>`;
+        box.querySelector('[data-character-entries]').append(row);
+        bindEntry(row.querySelector('[data-remove-entry]'));
+        updateAddEntry();
+        saveDraft();
+      };
+    box.querySelectorAll('[data-remove-entry]').forEach(bindEntry);
+    const addEntryButton=box.querySelector('[data-add-entry]');
+    if(addEntryButton)addEntryButton.onclick=addEntry;
+    const avatarInput=box.querySelector('[data-avatar]');
+    if(avatarInput)avatarInput.onchange=async()=>{
+      const file=avatarInput.files?.[0],status=box.querySelector('[data-avatar-status]');
+      if(!file)return;
+      if(status)status.textContent=t('正在处理图片…');
+      try{
+        avatarValue=await avatarFromFile(file);
+        saveDraft();
+        if(state.selected===id)details();
+      }catch(error){
+        if(status)status.textContent=t(error.message);
+      }
+    };
+    const avatarClear=box.querySelector('[data-avatar-clear]');
+    if(avatarClear)avatarClear.onclick=()=>{
+      avatarValue='';
+      saveDraft();
+      details();
     };
     form.onsubmit=async e=>{
       e.preventDefault();
       const saved=await change(()=>{
         for(const field of ['title','summary','detail','status','color'])n[field]=form.elements[field].value;
         n.tags=form.elements.tags.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+        if(page.mode==='relations'){
+          n.role=form.elements.role.value.trim();
+          n.aliases=splitAliases(form.elements.aliases.value);
+          const profile=normalizeProfile(profileRows());
+          if(!n.role)delete n.role;
+          if(!n.aliases.length)delete n.aliases;
+          if(profile.length)n.profile=profile;else delete n.profile;
+          if(avatarValue)n.avatar=avatarValue;else delete n.avatar;
+        }
         if(page.mode==='outline'&&parentOf(data,id)!==(form.elements.parent.value||undefined))moveNode(data,id,form.elements.parent.value||null);
       });
       if(saved){

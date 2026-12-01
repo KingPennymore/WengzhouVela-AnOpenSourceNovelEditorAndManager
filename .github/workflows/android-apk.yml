@@ -1,0 +1,56 @@
+name: android-apk
+
+on:
+  push:
+    branches: [master, 'feat/**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # 运行器自带 Android SDK（ANDROID_HOME 已设置），只需补装本项目要用的组件。
+      - name: Install SDK packages
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" --install "platforms;android-36" "build-tools;36.0.0"
+          echo "sdk.dir=$SDK" > local.properties
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build lite release APK
+        env:
+          VELA_BUILD_FLAVOR: lite
+        run: node scripts/build-android.mjs --release
+
+      - name: Sign with a throwaway key
+        run: |
+          set -euo pipefail
+          APK=$(ls dist/*unsigned.apk | head -1)
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/zipalign" -p -f 4 "$APK" /tmp/aligned.apk
+          keytool -genkeypair -keystore /tmp/ci.jks -alias vela -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass cipass -keypass cipass -dname "CN=Vela CI" >/dev/null 2>&1
+          "$BT/apksigner" sign --ks /tmp/ci.jks --ks-pass pass:cipass --key-pass pass:cipass \
+            --out dist/Vela-ci.apk /tmp/aligned.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vela-android-lite
+          path: dist/*.apk
+          retention-days: 14

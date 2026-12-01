@@ -30,7 +30,7 @@ export function renderOutlineGraph(options){
             </marker>
           </defs>
         </svg>${Object.entries(value.nodes).filter(([id])=>positions[id]).map(([id,n])=>`<div class="outline-graph-card ${relations?'relation-card':''}" data-card="${esc(id)}" data-degree="${degrees[id]||0}" style="left:${positions[id].x}px;top:${positions[id].y}px;width:${sizes[id].width}px;height:${sizes[id].height}px;--node-color:${esc(n.color||'var(--line)')}">
-        <button data-node="${esc(id)}" aria-selected="${state.selected===id}">${relations?`<span class="relation-monogram" aria-hidden="true" data-user-content>${esc([...n.title].slice(0,2).join(''))}</span>`:''}${relations
+        <button data-node="${esc(id)}" aria-selected="${state.selected===id}">${relations?`<span class="relation-monogram" aria-hidden="true" data-user-content>${n.avatar?`<img src="${esc(n.avatar)}" alt="">`:esc([...n.title].slice(0,2).join(''))}</span>${n.role?`<span class="relation-role" data-user-content>${esc(n.role)}</span>`:''}`:''}${relations
     ?`<strong data-user-content>${esc(n.title)}</strong><span class="relation-degree">${say(`${degrees[id]||0} 个连接`,`${degrees[id]||0} connections`)}</span>`
     :`<strong class="outline-node-title" data-user-content>${esc(n.title)}</strong>
       <span class="outline-node-summary" data-user-content>${esc(n.summary||t('暂无概要'))}</span>

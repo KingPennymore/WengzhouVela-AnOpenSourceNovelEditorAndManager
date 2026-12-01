@@ -40,13 +40,15 @@ import {inlineLineNumbers} from './inline-line-numbers.mjs';
 import {EditorView, keymap, highlightActiveLine} from '@codemirror/view';
 import {history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth} from '@codemirror/commands';
 import {searchKeymap, openSearchPanel, highlightSelectionMatches} from '@codemirror/search';
-import {languageSupport,loadLanguage} from './languages.mjs';
+import {languageSupport,loadLanguage,markdownParserFor} from './languages.mjs';
+import {viewportMarkdown} from './markdown-viewport.mjs';
 import {TexCompiler} from './tex-compiler.mjs';
 import {syntaxHighlighting, defaultHighlightStyle} from '@codemirror/language';
 import Writer from '../vendor/acode-writer/src/core.js';
 import {indentedLineWrapping} from '../vendor/acode/src/cm/indentedLineWrapping.ts';
 import {scrollPastEndCustom} from '../vendor/acode/src/cm/scrollPastEnd.ts';
 import {newDocument,chapterPosition,normalizeText,fileName,fileKind,documentKind,repoPath,MAX_TEXT_BYTES} from './model.mjs';
+import {readSnapshots,addSnapshot,shouldSnapshot,snapshotTitle} from './local-snapshots.mjs';
 import {GitHub} from './github.mjs';
 import {native,transport,readWorkspace,saveWorkspace,saveWorkspaceAsync,exportText,exportBinary,readEnvironment} from './platform.mjs';
 import {shortcuts,matchesKey} from './shortcuts.mjs';
@@ -54,10 +56,13 @@ import {SidebarLayout} from './sidebars.mjs';
 import {reconcilePanel,textInfoCache} from './document-panels.mjs';
 import {mountStatusLine} from './status-line.mjs';
 import {UIShell} from './ui-shell.mjs';
-import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate} from './vela.mjs';
+import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate,chapterSummaries,setChapterSummary} from './vela.mjs';
 import {completionExtensions} from './completion.mjs';
 import {syncTextEqual} from './vela-sync.mjs';
 import {initI18n,setLanguage,t,say} from './i18n.mjs';
+import {mountTextImage} from './text-image.mjs';
+import {mountChapterTidy,mapChapterFormats} from './chapter-tidy.mjs';
+import {chapterKeys,summaryText,sanitizeChapterSummary,MAX_CHAPTER_SUMMARY} from './chapter-notes.mjs';
 import {fullWidthIndent,paragraphNewline} from './indent.mjs';
 import {ProjectService} from './project-service.mjs';
 import {projectBackend} from './project-backend.mjs';
@@ -75,6 +80,8 @@ import {bindTextZoom} from './gestures.mjs';
 import {PluginRuntime} from './plugins.mjs';
 import {PluginUiHost} from './plugin-ui.mjs';
 import {readWorkspaceBackup,prepareBackupRestore,mergeBackupRestore} from './workspace-backup.mjs';
+import {nutstoreSummary,showNutstoreSync,showEncryptedBackup,showEncryptedRestore} from './cloud-sync.mjs';
+import {isEncryptedBackup} from './encrypted-backup.mjs';
 import {createExportDialogs} from './export-dialogs.mjs';
 import {createFileDialogs} from './file-dialogs.mjs';
 import {renderPlainChapters} from './reader-layout.mjs';
@@ -84,6 +91,7 @@ import {fromBase64} from './plugin-package.mjs';
 import {documentPath,uniquePath,preparePaths,adoptFolder,folderTree,gitFileState} from './workspace.mjs';
 import {chapterSettings,chapterMatcher} from './chapters.mjs';
 import {glossaryPaths,glossaryTerms,parseGlossary,glossaryText,createGlossary} from './glossary.mjs';
+import {parseOutline} from './outline.mjs';
 import {beginViewSession} from './view-session.mjs';
 
 import {renderGlossaryPanel} from './glossary-panel.mjs';
@@ -102,6 +110,11 @@ import {highlightCode,highlightMarkdown} from './code-preview.mjs';
 import {escapeHtml as esc,textBytes,MB,formatBytes} from './text-utils.mjs';
 
 const $=s=>document.querySelector(s);
+// Android WebViews keep fewer whole-document editor states alive; each one pins its text and undo history.
+const editorStateLimit=()=>!native&&environment?.platform==='android'?4:8;
+// Writing text into an unchanged node still replaces its child and wakes MutationObservers (the status line measures
+// on every one of them), so every high-frequency label goes through this guard.
+const setText=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value;};
 
 for(const [id,name] of Object.entries({'theme':'theme','settings':'settings','mobile-library':'files','search-icon':'search','github-icon':'github','search-editor':'search','focus-toggle':'focus','outline-toggle':'outline','export-doc':'export','add-glossary':'glossary'})) $('#'+id).innerHTML=icon(name);
 const fileToolLabels={'refresh-folder':'刷新','new-folder':'新建','workspace-root':'根目录','paste-file':'粘贴','open-trash':'回收站'};
@@ -194,7 +207,7 @@ const pluginRoots={'top-toolbar':null};
   $('#markdown-tools').after(tools);
   pluginRoots['document-toolbar']=tools;
 }
-for(const [location,parent,before,label] of [['bottom-toolbar',$('.quickbar'),null,'插件快捷操作'],['library-sidebar',$('#library'),$('#doc-list'),'插件文件工具'],['outline-sidebar',$('#outline'),$('#outline-list'),'插件章节工具']]){
+for(const [location,parent,before,label] of [['bottom-toolbar',$('.quickbar'),null,'插件快捷操作'],['library-sidebar',$('#library'),$('#doc-list'),'插件文件工具'],['outline-sidebar',$('#outline'),$('.reference-tabs'),'插件章节工具']]){
   const root=document.createElement('div');
   root.id='plugin-'+location;
   root.className='plugin-action-strip';
@@ -213,7 +226,7 @@ for(const [location,parent,label] of [['library-sidebar',$('#library'),'插件�
   parent.append(root);
   pluginRoots[location+'-panels']=root;
 }
-const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
+const builtinControls=Object.fromEntries([['top-toolbar',['search-editor','outline-toggle','focus-toggle','theme','add-glossary','commands','plugins','settings','export-doc']],['bottom-toolbar',['quick-save','quick-undo','quick-redo','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','quick-git']],['library-sidebar',['new-doc','import-doc','new-folder','refresh-folder','paste-file','open-trash','file-sort']],['outline-sidebar',['append-chapter','tidy-chapter','summary-chapter','locate-chapter']]].flatMap(([location,ids])=>ids.map(id=>[id,{location,element:()=>document.getElementById(id),get title(){
   const element=document.getElementById(id);
   return element?.getAttribute('aria-label')||element?.title||element?.textContent.trim()||id;
 }}])));
@@ -317,19 +330,30 @@ const syncWorkflow = new SyncWorkflow({
   changed: () => {projects.changed('sync');renderSyncStatus();},
 });
 const syncBusy = () => syncWorkflow.active || syncActivity.busy;
+let syncStatusKey='',syncStatusDoc=null,syncStatusDocs=null;
 function renderSyncStatus(){
-  const doc=workspace?.documents.find(d=>d.id===workspace.activeId),root=$('#sync-state');
-  if(!root)return;
-  const label=doc?.remote?syncActivity.label(doc.id,!syncTextEqual(documentPath(doc),doc.remote.lastSyncedText,doc.text),doc.remote):t('未关联远端');
-  root.hidden=!doc?.remote&&!syncActivity.items.has(doc?.id);
+  const root=$('#sync-state');if(!root)return;
+  if(!syncStatusDoc||syncStatusDocs!==workspace?.documents||syncStatusDoc.id!==workspace?.activeId){
+    syncStatusDocs=workspace?.documents||null;
+    syncStatusDoc=workspace?.documents.find(d=>d.id===workspace.activeId)||null;
+  }
+  const doc=syncStatusDoc,dirty=!!session?.dirty;
+  // While there are unsaved keystrokes the answer is known; comparing the full text would materialise the document.
+  const label=doc?.remote?syncActivity.label(doc.id,dirty||!syncTextEqual(documentPath(doc),doc.remote.lastSyncedText,doc.text),doc.remote):t('未关联远端');
+  const hidden=!doc?.remote&&!syncActivity.items.has(doc?.id);
+  const title=[label,syncTarget(doc?.remote),doc?.remote?.syncedAt?say(`上次同步：${new Date(doc.remote.syncedAt).toLocaleString()}`,`Last synced: ${new Date(doc.remote.syncedAt).toLocaleString()}`):'',t('远端是否有新修改，需要刷新或拉取后确认。')].join('\n');
+  const state=syncActivity.items.get(doc?.id)?.state||'idle';
+  const key=(hidden?'1':'0')+'\u0000'+label+'\u0000'+title+'\u0000'+state;
+  if(key===syncStatusKey)return;syncStatusKey=key;
+  root.hidden=hidden;
   root.textContent=label;
-  root.title=[label,syncTarget(doc?.remote),doc?.remote?.syncedAt?say(`上次同步：${new Date(doc.remote.syncedAt).toLocaleString()}`,`Last synced: ${new Date(doc.remote.syncedAt).toLocaleString()}`):'',t('远端是否有新修改，需要刷新或拉取后确认。')].join('\n');
-  root.dataset.state=syncActivity.items.get(doc?.id)?.state||'idle';
+  root.title=title;
+  root.dataset.state=state;
 }
 
 function activeUndoDepth(){return isPreview&&documentKind(current())==='MAP'?$('#preview').mapHistoryDepth?.().undo||0:view?undoDepth(view.state):0;}
 function activeRedoDepth(){return isPreview&&documentKind(current())==='MAP'?$('#preview').mapHistoryDepth?.().redo||0:view?redoDepth(view.state):0;}
-function status(message,changed=false){$('#save-state').textContent=t(message);$('#save-state').classList.toggle('dirty',changed);renderSyncStatus();}
+function status(message,changed=false){const node=$('#save-state');setText(node,t(message));if(node.classList.contains('dirty')!==changed)node.classList.toggle('dirty',changed);renderSyncStatus();}
 function save(show = false) {
   return session.save(show);
 }
@@ -362,19 +386,194 @@ function ensureIndex(){
   }
   return index;
 }
+// The chapter list is expensive to build (up to 200 rows) and is invisible on phones while writing. Rebuild it only
+// when its panel is open; opening the panel clears the revision so the next stats pass fills it.
+const outlineVisible=()=>document.body.classList.contains('show-outline')&&!document.body.classList.contains('focus');
+function currentChapterSummaries(doc=current()){
+  try{
+    return doc?chapterSummaries(workspace,doc):{};
+  }catch{
+    return {};
+  }
+}
 function renderOutline(section){
-  const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase();
-  const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount]);
+  if(!outlineVisible()||referenceState.tab!=='chapters'){outlineRevision='';return;}
+  const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase(),summaries=currentChapterSummaries(),keys=chapterKeys(idx);
+  const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount,summaries]);
   if(revision!==outlineRevision){
-    const matches=idx.sections.map((s,i)=>({s,i})).filter(({s})=>s.title.toLowerCase().includes(query)),visible=matches.slice(0,outlineLimit);
+    const matches=idx.sections.map((s,i)=>({s,i,key:keys[i]})).filter(({s,key})=>s.title.toLowerCase().includes(query)||summaryText(summaries[key]).toLowerCase().includes(query)),visible=matches.slice(0,outlineLimit);
     if(section&&!visible.some(({s})=>s===section)){const selected=matches.find(({s})=>s===section);if(selected)visible.push(selected);}
-    $('#outline-list').innerHTML=visible.map(({s,i})=>`<button class="chapter" data-row="${s.row}"><span class="chapter-number">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}<small>${say(`${s.count.toLocaleString()} 字 · 行 ${s.row+1}`,`${s.count.toLocaleString()} characters · line ${s.row+1}`)}</small></span></button>`).join('')+(matches.length>outlineLimit?`<button id="more-chapters" class="secondary">${say(`显示更多 · ${visible.length} / ${matches.length}`,`Show more · ${visible.length} / ${matches.length}`)}</button>`:'')||`<p class="blank">${t('没有匹配的章节。')}</p>`;
+    $('#outline-list').innerHTML=visible.map(({s,i,key})=>{const summary=summaryText(summaries[key]);return `<button class="chapter" data-row="${s.row}"><span class="chapter-number">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}<small>${say(`${s.count.toLocaleString()} 字 · 行 ${s.row+1}`,`${s.count.toLocaleString()} characters · line ${s.row+1}`)}</small>${summary?`<small class="chapter-summary" title="${esc(summary)}">${esc(summary)}</small>`:''}</span></button>`;}).join('')+(matches.length>outlineLimit?`<button id="more-chapters" class="secondary">${say(`显示更多 · ${visible.length} / ${matches.length}`,`Show more · ${visible.length} / ${matches.length}`)}</button>`:'')||`<p class="blank">${t('没有匹配的章节。')}</p>`;
     const more=$('#more-chapters');
     if(more)more.onclick=()=>{outlineLimit+=200;outlineRevision='';updateStats();};
     outlineRevision=revision;
   }
   const active=section?.row??-1,list=$('#outline-list');if(list.dataset.activeRow===String(active)&&list.dataset.activeRevision===outlineRevision)return;list.dataset.activeRow=String(active);list.dataset.activeRevision=outlineRevision;
   list.querySelectorAll('[data-row]').forEach(b=>b.classList.toggle('active',Number(b.dataset.row)===section?.row));
+}
+// ---- 写作工具条与资料面板 -------------------------------------------------
+const referenceState={tab:'chapters',revision:''};
+function referenceFolder(){
+  const doc=current();if(!doc)return '';
+  const project=projectConfig(workspace,doc);
+  return project&&!project.global?project.folder:configFolder(documentPath(doc));
+}
+function inReferenceFolder(doc,folder){
+  const path=documentPath(doc);return !folder||path.startsWith(folder+'/');
+}
+function referencePlanningDocs(){
+  const folder=referenceFolder();
+  return workspace.documents.filter(doc=>documentKind(doc)==='OUTLINE'&&inReferenceFolder(doc,folder)).sort((a,b)=>documentPath(a).localeCompare(documentPath(b)));
+}
+function referenceGlossaryDocs(){
+  const folder=referenceFolder();
+  return workspace.documents.filter(doc=>documentKind(doc)==='GLY'&&inReferenceFolder(doc,folder)).sort((a,b)=>documentPath(a).localeCompare(documentPath(b)));
+}
+function planningValue(doc){
+  try{return parseOutline(doc.text);}catch{return null;}
+}
+function referenceKey(){
+  const docs=referencePlanningDocs(),terms=referenceState.tab==='glossary'?glossaryTerms(workspace,current()):[];
+  return JSON.stringify([referenceState.tab,current()?.id,docs.map(doc=>[doc.id,doc.text.length,doc.updatedAt]),terms.length,terms[0]?.term||'']);
+}
+function setReferenceCount(text){
+  const node=$('#chapter-count');if(node)node.textContent=text;
+  const legacy=$('#reference-count');if(legacy)legacy.textContent=text;
+}
+function renderReferenceChrome(){
+  const tab=referenceState.tab,
+    labels={chapters:t('写作资料'),characters:t('人物档案'),relations:t('关系网'),glossary:t('词典')};
+  const text=labels[tab]||labels.chapters,title=$('#reference-title');if(title)title.textContent=text;
+  const visibleTitle=document.querySelector('#outline-shell .sidebar-view-title');if(visibleTitle)visibleTitle.textContent=text;
+  for(const button of document.querySelectorAll('[data-reference-tab]')){
+    const active=button.dataset.referenceTab===tab;
+    button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));
+  }
+  for(const pane of document.querySelectorAll('[data-reference-pane]'))pane.hidden=pane.dataset.referencePane!==tab;
+  $('#chapter-count').hidden=false;
+  if(tab!=='chapters')setReferenceCount('');
+}
+function renderReferenceCharacters(){
+  const root=$('#reference-characters'),docs=referencePlanningDocs();
+  const parts=[];let total=0,shown=0;
+  for(const doc of docs){
+    const value=planningValue(doc);
+    if(!value){parts.push(`<p class="reference-empty">${esc(doc.name)} · ${t('配置无法读取')}</p>`);continue;}
+    const nodes=Object.entries(value.relations?.nodes||{});
+    if(!nodes.length)continue;
+    total+=nodes.length;
+    parts.push(`<div class="reference-group-title">${esc(doc.name)}</div>`);
+    for(const [id,node] of nodes){
+      if(shown>=500)continue;
+      shown++;
+      const profile=(node.profile||[]).map(item=>`${item.label}：${item.value}`).filter(Boolean).slice(0,2),
+        detail=[node.role,...profile].filter(Boolean).join(' · ')||node.summary||'',
+        initials=[...(node.title||'?')].slice(0,1).join('');
+      parts.push(`<button type="button" class="reference-card" data-planning-doc="${esc(doc.id)}" data-node="${esc(id)}">
+        <span class="reference-avatar" aria-hidden="true">${node.avatar?`<img src="${esc(node.avatar)}" alt="">`:esc(initials)}</span>
+        <span class="reference-card-copy"><strong>${esc(node.title||t('未命名'))}</strong><small>${esc(detail)}</small></span></button>`);
+    }
+  }
+  root.innerHTML=parts.length?parts.join(''):`<p class="reference-empty">${t('还没有人物档案。先新建关系图，再在关系页添加人物。')}</p>`;
+  setReferenceCount(say(`${total} 位`, `${total} characters`));
+  $('#reference-open-relations').disabled=docs.length===0;
+}
+function renderReferenceRelations(){
+  const root=$('#reference-relations'),docs=referencePlanningDocs();
+  const parts=[];let total=0;
+  for(const doc of docs){
+    const value=planningValue(doc);
+    if(!value){parts.push(`<p class="reference-empty">${esc(doc.name)} · ${t('配置无法读取')}</p>`);continue;}
+    const nodes=value.relations?.nodes||{},edges=value.relations?.edges||[];
+    total+=edges.length;
+    const name=id=>nodes[id]?.title||id,
+      examples=edges.slice(0,3).map(edge=>`${name(edge.from)} ${edge.label||t('关系')} ${name(edge.to)}`).join('；');
+    parts.push(`<button type="button" class="reference-card" data-relation-doc="${esc(doc.id)}">
+      <span class="reference-avatar">${icon('outlineFile')}</span>
+      <span class="reference-card-copy"><strong>${esc(doc.name)}</strong><small>${Object.keys(nodes).length} ${t('人物')} · ${edges.length} ${t('关系')}</small>${examples?`<small>${esc(examples)}</small>`:''}</span></button>`);
+  }
+  root.innerHTML=parts.length?parts.join(''):`<p class="reference-empty">${t('还没有关系图。新建后可以添加人物和关系。')}</p>`;
+  setReferenceCount(say(`${total} 组`, `${total} links`));
+}
+function renderReferenceGlossary(){
+  const files=referenceGlossaryDocs(),fileRoot=$('#reference-glossary-files');
+  fileRoot.innerHTML=files.length?files.map(doc=>`<button type="button" data-glossary-doc="${esc(doc.id)}">${esc(doc.name)}</button>`).join(''):`<span class="reference-empty">${t('还没有术语库文件。')}</span>`;
+  const terms=glossaryTerms(workspace,current());
+  renderGlossaryPanel($('#reference-glossary'),terms,{escape:esc,onClose:()=>openReferenceTab('chapters'),onOpen:path=>{
+    const doc=workspace.documents.find(item=>documentPath(item)===path);
+    if(doc){switchDocument(doc.id);setSidebar('outline',false);}
+  }});
+  setReferenceCount(say(`${terms.length} 条`, `${terms.length} entries`));
+}
+function renderReferenceContent(force=false){
+  const tab=referenceState.tab;
+  if(tab==='chapters'){renderReferenceChrome();return;}
+  if(!outlineVisible())return;
+  const key=referenceKey();if(!force&&key===referenceState.revision)return;
+  referenceState.revision=key;renderReferenceChrome();
+  try{
+    if(tab==='characters')renderReferenceCharacters();
+    else if(tab==='relations')renderReferenceRelations();
+    else renderReferenceGlossary();
+  }catch(error){
+    const root=$('#reference-'+(tab==='glossary'?'glossary':tab));
+    if(root)root.innerHTML=`<p class="reference-empty">${esc(t(error.message))}</p>`;
+  }
+}
+function openReferenceTab(tab){
+  referenceState.tab=['chapters','characters','relations','glossary'].includes(tab)?tab:'chapters';
+  referenceState.revision='';
+  if(!document.body.classList.contains('show-outline'))setSidebar('outline',true);
+  renderReferenceChrome();renderReferenceContent(true);
+  if(referenceState.tab==='chapters'){outlineRevision='';updateStats();}
+  renderWritingTools();
+}
+async function openPlanningRelations(docId,nodeId=null){
+  const doc=workspace.documents.find(item=>item.id===docId);
+  if(!doc)return;
+  const module=await loadOutlineView();
+  module.selectOutlineNode(doc.id,nodeId,'relations');
+  if(current()?.id!==doc.id)switchDocument(doc.id);
+  else{
+    if(!isPreview){isPreview=true;updateEditorVisibility();}
+    renderPreview();
+  }
+  setSidebar('outline',false);
+}
+function createReferencePlanningDoc(){
+  const folder=referenceFolder(),
+    name=say('人物与关系.pcs','Characters-and-relations.pcs'),
+    path=uniquePath((folder?folder+'/':'')+name,itemPaths(workspace)),
+    doc=newDocument(basename(path),templateText(path,'format',projectConfig(workspace,{name:basename(path),path})?.config?.formats));
+  doc.path=path;addDocument(doc);
+  openPlanningRelations(doc.id,null).catch(fail);
+}
+function createReferenceGlossaryDoc(){
+  const folder=referenceFolder(),
+    name=say('术语库.gly','Glossary.gly'),
+    path=uniquePath((folder?folder+'/':'')+name,itemPaths(workspace)),
+    doc=newDocument(basename(path),templateText(path,'format',projectConfig(workspace,{name:basename(path),path})?.config?.formats));
+  doc.path=path;addDocument(doc);setSidebar('outline',false);
+}
+function renderWritingTools(){
+  const bar=$('#writing-tools');if(!bar)return;
+  const doc=current(),kind=doc?documentKind(doc):'',
+    show=!home&&pageName==='write'&&!!doc&&!isPreview&&!document.body.classList.contains('focus')&&!document.body.classList.contains('start-open')&&!['OUTLINE','MAP','GLY','VELA','CSV','VODT','PLUGIN'].includes(kind);
+  bar.hidden=!show;if(!show)return;
+  const txt=kind==='TXT';
+  $('#writing-center').hidden=!txt;$('#writing-summary').hidden=!txt;
+  if(!txt)return;
+  let aligned='';
+  try{
+    const value=view&&formatsOf(view.state),line=view?.state.doc.lineAt(view.state.selection.main.head);
+    aligned=value&&line?value.entries.find(entry=>entry.group==='blocks'&&entry.type==='align'&&entry.from===line.from)?.value||'':'';
+  }catch{}
+  const center=$('#writing-center');center.disabled=!view||documentKind(current())!=='TXT';
+  center.setAttribute('aria-pressed',String(aligned==='center'));center.classList.toggle('active',aligned==='center');
+  for(const [id,tab] of [['writing-characters','characters'],['writing-relations','relations'],['writing-glossary','glossary']]){
+    const button=$('#'+id),active=outlineVisible()&&referenceState.tab===tab;
+    if(button){button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
+  }
 }
 function renderTabDirty(){
   renderSyncStatus();
@@ -385,37 +584,40 @@ function renderTabDirty(){
 }
 const planningPreview=()=>!home&&pageName==='write'&&isPreview&&['OUTLINE','MAP'].includes(documentKind(current()));
 function updateStats(){
+  if(view?.composing)return;
   renderSyncStatus();
-  if(!current()||!view){$('#chapter-count').textContent='';$('#word-count').textContent='';$('#current-chapter').textContent='';$('#cursor-position').textContent='';$('#selection-count').textContent='';return;}
-  if(isPreview&&documentKind(current())==='CSV'){
-    $('#chapter-count').textContent='';
-    $('#current-chapter').textContent=t('表格');
-    $('#word-count').textContent='';
-    $('#cursor-position').textContent='';
-    $('#selection-count').textContent='';
+  const doc=current();
+  const chapterCountNode=$('#chapter-count'),wordNode=$('#word-count'),chapterNode=$('#current-chapter'),cursorNode=$('#cursor-position'),selectionNode=$('#selection-count');
+  if(!doc||!view){setText(chapterCountNode,'');setText(wordNode,'');setText(chapterNode,'');setText(cursorNode,'');setText(selectionNode,'');return;}
+  if(isPreview&&documentKind(doc)==='CSV'){
+    setText(chapterCountNode,'');
+    setText(chapterNode,t('表格'));
+    setText(wordNode,'');
+    setText(cursorNode,'');
+    setText(selectionNode,'');
     $('#quick-undo').disabled=activeUndoDepth()===0;
     $('#quick-redo').disabled=activeRedoDepth()===0;
     return;
   }
   if(planningPreview()){
-    $('#chapter-count').textContent='';
-    $('#current-chapter').textContent=t(documentKind(current())==='MAP'?'点绘地图':'剧情与关系');
-    $('#word-count').textContent=$('#preview').planningSummary?.()||'';
-    $('#cursor-position').textContent='';
-    $('#selection-count').textContent='';
+    setText(chapterCountNode,'');
+    setText(chapterNode,t(documentKind(doc)==='MAP'?'点绘地图':'剧情与关系'));
+    setText(wordNode,$('#preview').planningSummary?.()||'');
+    setText(cursorNode,'');
+    setText(selectionNode,'');
     $('#outline-list').replaceChildren();
     $('#quick-undo').disabled=activeUndoDepth()===0;
     $('#quick-redo').disabled=activeRedoDepth()===0;
     return;
   }
-  if(isComponentDocument(current())&&isPreview){
+  if(isComponentDocument(doc)&&isPreview){
     try{
-      const text=componentText(current().text,current().name);
-      $('#word-count').textContent=say(`全文 ${Writer.countText(text).toLocaleString()} 字`,`Total ${Writer.countText(text).toLocaleString()} characters`);
-      $('#current-chapter').textContent=t('富文本');
-      $('#cursor-position').textContent='';
-      $('#chapter-count').textContent='';
-      $('#selection-count').textContent='';
+      const text=componentText(doc.text,doc.name);
+      setText(wordNode,say(`全文 ${Writer.countText(text).toLocaleString()} 字`,`Total ${Writer.countText(text).toLocaleString()} characters`));
+      setText(chapterNode,t('富文本'));
+      setText(cursorNode,'');
+      setText(chapterCountNode,'');
+      setText(selectionNode,'');
       $('#outline-list').replaceChildren();
       $('#quick-undo').disabled=activeUndoDepth()===0;
       $('#quick-redo').disabled=activeRedoDepth()===0;
@@ -423,12 +625,15 @@ function updateStats(){
     }catch{}
   }
   const idx=ensureIndex(),pos=view.state.selection.main.head,row=view.state.doc.lineAt(pos),section=Writer.sectionAt(idx,row.number-1);
-  $('#chapter-count').textContent=say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`);
-  {const chapterCount=(section?.count||0).toLocaleString('en-US'),total=idx.total.toLocaleString('en-US');$('#word-count').textContent=say(`本章 ${chapterCount} / 全文 ${total} 字`,`Chapter ${chapterCount} / Total ${total} chars`);}
-  $('#current-chapter').textContent=section?.title||t('全文');
-  $('#cursor-position').textContent=say(`行 ${row.number}，列 ${pos-row.from+1}`,`Ln ${row.number}, Col ${pos-row.from+1}`);
+  if(referenceState.tab==='chapters')setText(chapterCountNode,say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`));
+  const chapterCount=(section?.count||0).toLocaleString('en-US'),total=idx.total.toLocaleString('en-US');
+  setText(wordNode,say(`本章 ${chapterCount} / 全文 ${total} 字`,`Chapter ${chapterCount} / Total ${total} chars`));
+  setText(chapterNode,section?.title||t('全文'));
+  setText(cursorNode,say(`行 ${row.number}，列 ${pos-row.from+1}`,`Ln ${row.number}, Col ${pos-row.from+1}`));
   renderSelectionCount();
   renderOutline(section);
+  renderReferenceContent();
+  renderWritingTools();
   $('#quick-undo').disabled=activeUndoDepth()===0;$('#quick-redo').disabled=activeRedoDepth()===0;
 }
 // Counting is linear in the selection, so long selections (drag or Shift-extend over chapters) are counted once
@@ -436,16 +641,34 @@ function updateStats(){
 let selectionCountTimer=0;
 function renderSelectionCount(){
   clearTimeout(selectionCountTimer);const selection=view.state.selection.main,output=$('#selection-count'),count=()=>say(`选中 ${Writer.countText(view.state.sliceDoc(selection.from,selection.to),projectWriter(workspace,current()).countMode)} 字`,`${Writer.countText(view.state.sliceDoc(selection.from,selection.to),projectWriter(workspace,current()).countMode)} selected chars`);
-  if(selection.empty)output.textContent='';else if(selection.to-selection.from<=4000)output.textContent=count();else{
+  if(selection.empty)setText(output,'');else if(selection.to-selection.from<=4000)setText(output,count());else{
     const state=view.state;
-    selectionCountTimer=setTimeout(()=>{if(view?.state===state)output.textContent=count();},160);
+    selectionCountTimer=setTimeout(()=>{if(view?.state===state)setText(output,count());},160);
   }
 }
-function languageFor(doc){return languageSupport(doc);}
+// Markdown's inline parser is by far the most expensive per-keystroke work on a long manuscript: on a 12 万字 file
+// it re-parses enough of the document that every key press blocks the main thread for tens of milliseconds on a
+// phone. Above this size the source keeps its plain text and every editing feature, but syntax colours are paused.
+const LONG_PLAIN_LIMIT=60000;
+let longPlainNoticed=false,plainModeDoc=null;
+function longDocPlain(doc,length){
+  if(!doc||workspace?.settings?.longDocPlain===false)return false;
+  if(documentKind(doc)!=='MD')return false;
+  const size=length??(view&&current()?.id===doc.id?view.state.doc.length:doc.text.length);
+  return size>LONG_PLAIN_LIMIT;
+}
+function noticeLongPlain(){if(longPlainNoticed)return;longPlainNoticed=true;toastLater(t('长文模式：只高亮屏幕内文字，滚动时补齐；可在设置中关闭。'));}
+function languageFor(doc){return longDocPlain(doc)?[]:languageSupport(doc);}
 function activateLanguage(doc){
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
+  if(longDocPlain(doc))noticeLongPlain();
   const name=doc.name,kind=doc.kind;
-  loadLanguage(doc).then(extension=>{if(current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind&&view)view.dispatch({effects:languages.reconfigure(extension)});}).catch(fail);
+  loadLanguage(doc).then(extension=>{
+    if(current()?.id!==doc.id||current()?.name!==name||current()?.kind!==kind||!view)return;
+    // A long document has no full-document language; once its parser arrives, rebuild the viewport highlighter.
+    if(longDocPlain(doc))view.dispatch({effects:sourceRendering.reconfigure(sourceRenderExtensions(doc))});
+    else view.dispatch({effects:languages.reconfigure(extension)});
+  }).catch(fail);
 }
 function refreshFileType(doc){
   const effects=[languages.reconfigure(languageFor(doc)),completer.reconfigure(projectConfig(workspace,doc)?.config?.editor?.completion===false
@@ -611,6 +834,7 @@ async function exportImages(doc,entries,bytes=false){
   return map;
 }
 function renderFormatTools(){
+  renderWritingTools();
   const tools=$('#format-tools');if(!tools)return;const doc=current(),value=view&&formatsOf(view.state),show=!home&&!isPreview&&!!doc&&!!value&&richTextEnabled(doc);tools.hidden=!show;if(!show){
     stylePanel.close();
     return;
@@ -622,9 +846,14 @@ function renderFormatTools(){
   // The style button names the style under the cursor: the characters' first, else the paragraph's.
   const styles=stylesFor(doc),active=styleAt(state),name=(styles[active.chars]===BUILTIN_STYLES[active.chars]?t(styles[active.chars]?.label||''):styles[active.chars]?.label)||(styles[active.paragraph]===BUILTIN_STYLES[active.paragraph]?t(styles[active.paragraph]?.label||''):styles[active.paragraph]?.label)||'';
   $('#format-style-label').textContent=name||t('样式');$('#format-style').classList.toggle('active',!!name);$('#format-style').title=name?say(`命名样式：${name}${active.chars?'（文字）':'（整段）'}`,`Named style: ${name}${active.chars?' (text)':' (paragraph)'}`):t('命名样式：作用于选中文字或整段');
-  const review=$('#format-review');review.hidden=!value.review.length;review.textContent=say(`待确认 ${value.review.length}`,`${value.review.length} need review`);
+  const review=$('#format-review');review.hidden=!value.review.length;setText(review,say(`待确认 ${value.review.length}`,`${value.review.length} need review`));
   stylePanel.refresh();
 }
+// Selection changes arrive several times per frame while typing or dragging; both panels only need the last state.
+let formatFrame=0;
+function queueFormatTools(){if(formatFrame)return;formatFrame=requestAnimationFrame(()=>{formatFrame=0;if(view)renderFormatTools();});}
+let statsFrame=0;
+function queueStats(){if(statsFrame)return;statsFrame=requestAnimationFrame(()=>{statsFrame=0;if(view)updateStats();});}
 const formatBlocked=()=>{if(view.state.readOnly){toast(t('项目正在提交，请稍后再改格式。'));return true;}if(brokenFormats.has(current().id)){toast(t('格式无法保存：作品配置 .vela 或其中的格式记录有错误，请先修复。'));return true;}return false;};
 const guardFormat=()=>{if(!view||!richTextEnabled(current()))return false;return !formatBlocked();};
 function showRubyDialog(){
@@ -751,14 +980,17 @@ function sourceRenderExtensions(doc){
   return [
     outlineMarkers(()=>projectConfig(workspace,doc)?.config?.formats?.outline?.showEditorMarkers===false?[]:documents?.outlineAnchors.entries(doc)||[],openOutlineMarkers),
     lineNumberSlot.of(lineNumberExtensions(doc)),
+    // A full language reparses too much of a very long Markdown file on every key press. Above the limit the
+    // language stays empty and only the viewport slice is parsed, so colours survive without the whole-file pass.
     languages.of(languageFor(doc)),
     syntaxHighlighting(defaultHighlightStyle),
+    documentKind(doc)==='MD'?viewportMarkdown(()=>longDocPlain(current())?markdownParserFor():null):[],
     editor?.wrap===false?[]:indentedLineWrapping('same')
   ];
 }
 function editorAppearanceExtensions(doc){
  const editor=projectConfig(workspace,doc)?.config?.editor;
- return [EditorView.theme({'.cm-content':{lineHeight:String(editor?.lineHeight||1.8),maxWidth:(editor?.maxWidth||1000)+'px',margin:'0 auto'}}),
+ return [EditorView.theme({'.cm-content':{lineHeight:`var(--editor-line-height, ${editor?.lineHeight||1.8})`,maxWidth:(editor?.maxWidth||1000)+'px',margin:'0 auto'}}),
   EditorView.editorAttributes.of({style:`--editor-margin-left:${editor?.marginLeft??12}px;--editor-margin-right:${editor?.marginRight??12}px;${editor?.fontFamily?'--editor-document-font:'+fontFamilyCss(editor.fontFamily)+';':''}`})];
 }
 function makeState(doc){
@@ -796,6 +1028,15 @@ function makeState(doc){
       if(!planningPreview()&&(update.view.hasFocus||update.transactions.some(tr=>tr.isUserEvent('input')||tr.isUserEvent('delete')||tr.isUserEvent('undo')||tr.isUserEvent('redo'))))setSidebar('outline',false);
       const d=current();
       if(!d)return;
+      // Cross the long-document threshold in either direction without reopening the file.
+      if(documentKind(d)==='MD'&&!isPreview){
+        const plain=longDocPlain(d,update.state.doc.length),applied=plainModeDoc===d.id;
+        document.body.classList.toggle('long-plain',plain);
+        if(plain!==applied){
+          plainModeDoc=plain?d.id:null;
+          queueMicrotask(()=>{if(view&&current()?.id===d.id){view.dispatch({effects:sourceRendering.reconfigure(sourceRenderExtensions(d))});if(plain){view.dispatch({effects:languages.reconfigure([])});noticeLongPlain();}else activateLanguage(d);}});
+        }
+      }
       dailyWriting(update);
       const changes=[];
       update.changes.iterChanges((from,to,_a,_b,insert)=>changes.push({from,to,insert:insert.toString()}));
@@ -819,11 +1060,12 @@ function makeState(doc){
     }
   if(!update.docChanged&&formatsOf(update.state)!==formatsOf(update.startState)){scheduleSave();renderFormatTools();}
   if(update.selectionSet){
-      renderFormatTools();
+      // Pinyin/Japanese IME previews fire selection updates for every candidate; the chrome catches up once the
+      // composition is committed instead of re-laying out the status line under the candidate window.
+      if(!update.view.composing){queueFormatTools();if(!update.docChanged)queueStats();}
       selectionMenu.changed();
       const range=update.state.selection.main;
       workspace.editorPositions={...workspace.editorPositions,[workspace.activeId]:{anchor:range.anchor,head:range.head}};
-      if(!update.docChanged)updateStats();
     }
   if(update.docChanged&&isPreview&&documentKind(current())==='TEX')texPreview?.changed();
   if(update.docChanged||update.selectionSet){extensionContext.changed();$('#quick-undo').disabled=activeUndoDepth()===0;$('#quick-redo').disabled=activeRedoDepth()===0;}
@@ -846,7 +1088,24 @@ function migrateConfigs(schedule=true){
   }});
   if(changed.length&&schedule&&window.velaReady)scheduleWorkspaceSave();
 }
-function renderDocuments(){
+// Counting every document is linear in the whole workspace, so list rows show a cached number and the rest are
+// counted in idle slices after the first paint. Without this a workspace of a thousand chapters freezes startup.
+let fileCountWarm=0;
+const idleRun=(fn,timeout)=>typeof requestIdleCallback==='function'?requestIdleCallback(fn,{timeout}):setTimeout(()=>fn(null),80);
+function warmFileCounts(docs){
+  const token=++fileCountWarm,pending=docs.filter(doc=>documentTextInfo(doc).peek()===null);
+  if(!pending.length)return;
+  const chunk=deadline=>{
+    if(token!==fileCountWarm)return;
+    let done=0;
+    while(pending.length&&done<12&&(!deadline||deadline.timeRemaining()>4)){documentTextInfo(pending.shift()).count();done++;}
+    if(pending.length)idleRun(chunk,400);else{fileListRevision='';if(!home)renderDocuments(true);}
+  };
+  idleRun(chunk,600);
+}
+const fileCountLabel=doc=>{const value=documentTextInfo(doc).peek();return value===null?'…':value.toLocaleString();};
+const libraryOpen=()=>document.body.classList.contains('show-library');
+function renderDocuments(skipWarm=false){
   migrateConfigs();
   const query=$('#doc-search').value.toLowerCase();
   const allPaths=new Set(workspace.documents.map(documentPath));
@@ -854,10 +1113,15 @@ function renderDocuments(){
   $('#doc-count').textContent=workspace.documents.length;
   $('#selected-folder').textContent=selectedFolder;$('#file-sort').value=workspace.settings.filesSort||'name';$('#paste-file').disabled=!fileClipboard;
   reconcilePanel($('#document-tabs'),workspace.openIds.map(id=>workspace.documents.find(d=>d.id===id)).filter(Boolean).map(d=>`<div class="document-tab ${d.id===workspace.activeId?'active':''}"><button class="tab-open" role="tab" aria-selected="${d.id===workspace.activeId}" data-tab="${esc(d.id)}"><span class="file-kind">${(documentKind(d)==='OUTLINE'?'PCS':documentKind(d)==='MAP'?'VLMP':fileIcon(documentKind(d)))}</span><strong>${esc(d.name)}</strong><span class="tab-dirty">${d.id===workspace.activeId&&session.dirty?'●':''}</span></button><button class="tab-close" data-close="${esc(d.id)}" title="${say(`关闭 ${esc(d.name)} (Ctrl+W)`,`Close ${esc(d.name)} (Ctrl+W)`)}" aria-label="${say(`关闭 ${esc(d.name)}`,`Close ${esc(d.name)}`)}">×</button></div>`).join(''));
-  const revision=JSON.stringify([workspace.storage?.id,workspace.folders,workspace.entries,workspace.settings.filesSort,workspace.settings.language,docs.map(doc=>[doc.id,doc.name,documentPath(doc),documentKind(doc),doc.updatedAt,doc.text.length,documentTextInfo(doc).count(),!!doc.remote,gitFileState(workspace,doc)])]);
+  // Counts and edit timestamps are deliberately absent from the revision: they change with every keystroke and
+  // would rebuild the whole list. The date only needs day precision.
+  const revision=JSON.stringify([workspace.storage?.id,workspace.folders,workspace.entries,workspace.settings.filesSort,workspace.settings.language,docs.map(doc=>[doc.id,doc.name,documentPath(doc),documentKind(doc),Math.floor((doc.updatedAt||0)/86400000),!!doc.remote,gitFileState(workspace,doc)])]);
   if(revision===fileListRevision){renderDocumentSelection();return;}fileListRevision=revision;
-  if(workspace.storage?.id||workspace.folders?.length||workspace.entries?.length){reconcilePanel($('#doc-list'),folderTree(workspace,docs,esc,selectedFolder,workspace.settings.filesSort));renderTabDirty();return;}
-  reconcilePanel($('#doc-list'),docs.map(d=>`<div class="doc-item ${d.id===workspace.activeId?'active':''}"><button class="doc-open" data-doc="${esc(d.id)}"><span class="doc-symbol">${fileIcon(documentKind(d))}</span><span class="doc-info"><strong>${esc(d.name)}<span class="git-file-state">${gitFileState(workspace,d)}</span></strong><small>${say(`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${documentTextInfo(d).count().toLocaleString()} 字${d.remote?' · Git':''}`,`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${documentTextInfo(d).count().toLocaleString()} characters${d.remote?' · Git':''}`)}</small></span></button><button class="doc-menu" data-menu="${esc(d.id)}" title="${t('文稿操作')}" aria-label="${say(`${esc(d.name)} 文稿操作`,`${esc(d.name)} document actions`)}">···</button></div>`).join('')||`<p class="blank">${t('没有找到文稿。')}</p>`);renderTabDirty();
+  // The drawer is closed on phones while writing; building its rows is wasted work until it opens.
+  if(!libraryOpen())return;
+  if(workspace.storage?.id||workspace.folders?.length||workspace.entries?.length){reconcilePanel($('#doc-list'),folderTree(workspace,docs,esc,selectedFolder,workspace.settings.filesSort));renderTabDirty();if(!skipWarm)warmFileCounts(docs);return;}
+  reconcilePanel($('#doc-list'),docs.map(d=>`<div class="doc-item ${d.id===workspace.activeId?'active':''}"><button class="doc-open" data-doc="${esc(d.id)}"><span class="doc-symbol">${fileIcon(documentKind(d))}</span><span class="doc-info"><strong>${esc(d.name)}<span class="git-file-state">${gitFileState(workspace,d)}</span></strong><small>${say(`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${fileCountLabel(d)} 字${d.remote?' · Git':''}`,`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${fileCountLabel(d)} characters${d.remote?' · Git':''}`)}</small></span></button><button class="doc-menu" data-menu="${esc(d.id)}" title="${t('文稿操作')}" aria-label="${say(`${esc(d.name)} 文稿操作`,`${esc(d.name)} document actions`)}">···</button></div>`).join('')||`<p class="blank">${t('没有找到文稿。')}</p>`);renderTabDirty();
+  if(!skipWarm)warmFileCounts(docs);
 }
 function renderDocumentSelection(){
   const tabs=[...document.querySelectorAll('#document-tabs [data-tab]')];
@@ -903,7 +1167,7 @@ function switchDocument(id){
     editorStates.set(workspace.activeId,view.state);
     if(session.dirty&&!save())return;
     if(workspace.activeId!==id){rememberPosition(workspace.activeId,view.state);rememberScroll(workspace.activeId);}
-    while(editorStates.size>8)editorStates.delete(editorStates.keys().next().value);
+    while(editorStates.size>editorStateLimit())editorStates.delete(editorStates.keys().next().value);
   }
   $('#preview').planningDispose?.();$('#preview').planningDispose=null;pluginUi.mountPlanning(null,null);
   const alreadyOpen=workspace.openIds.includes(id);if(!alreadyOpen)workspace.openIds.push(id);
@@ -913,7 +1177,7 @@ function switchDocument(id){
   const kept=editorStates.get(id),reused=!!kept&&kept.doc.toString()===doc.text;if(view)view.setState(reused?kept:makeState(doc));else view=new EditorView({state:reused?kept:makeState(doc),parent:$('#editor')});if(!reused)restorePosition(doc);else restoreScroll(id);
   if(reused){const rendering=isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))?[]:sourceRenderExtensions(doc);const effects=[editorAppearance.reconfigure(editorAppearanceExtensions(doc)),sourceRendering.reconfigure(rendering)];if(rendering.length)effects.push(lineNumberSlot.reconfigure(lineNumberExtensions(doc)));view.dispatch({effects});refreshFileType(doc);}
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))&&sourceRendering.get(view.state)?.length)view.dispatch({effects:sourceRendering.reconfigure([])});
-  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);$('#current-name').textContent=doc.name;
+  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);applyEditorLineHeight(doc);document.body.classList.toggle('long-plain',longDocPlain(doc));plainModeDoc=longDocPlain(doc)?doc.id:null;if(longDocPlain(doc))noticeLongPlain();$('#current-name').textContent=doc.name;
   updateEditorVisibility();if(alreadyOpen)renderDocumentSelection();else renderDocuments();updateStats();if(isPreview)renderPreview();scheduleWorkspaceSave();if(pageName!=='write'||document.body.dataset.page!=='write')showView('write');else sidebars.update();plugins?.emit('switch-file',plugins.activeFile);
 }
 function closeDocument(id){
@@ -956,9 +1220,9 @@ function updateEditorVisibility(){
     detail.setAttribute('aria-label',detail.planningOriginal.label);
     delete detail.planningOriginal;
   }
-  renderDisplayOptions();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
-  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
-  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
+  renderDisplayOptions();renderWritingTools();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
+  for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
+  for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','tidy-chapter','summary-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
   if(home){$('#quick-undo').disabled=true;$('#quick-redo').disabled=true;}
   updateAiAssistant();
 }
@@ -1388,10 +1652,15 @@ function layoutShell() {
   layoutAppShell(document, innerWidth, !!home);
 }
 mountStatusLine($('.statusbar'),{toast});
-const formatCommand=run=>()=>{if(!view||!richTextEnabled(current())||formatBlocked())return;if(run(view)===false)toast(t('请先选中要设置格式的文字。'));renderFormatTools();view.focus();};
+const formatCommand=(run,allowHidden=false)=>()=>{if(!view||(!allowHidden&&!richTextEnabled(current()))||formatBlocked())return;if(run(view)===false)toast(t('请先选中要设置格式的文字。'));renderFormatTools();view.focus();};
 $('#format-strong').onclick=formatCommand(v=>toggleInline(v,'strong'));
 $('#format-emphasis').onclick=formatCommand(v=>toggleInline(v,'emphasis'));
-$('#format-center').onclick=formatCommand(v=>toggleAlign(v,'center'));
+$('#format-center').onclick=formatCommand(v=>toggleAlign(v,'center'),true);
+$('#writing-center').onclick=formatCommand(v=>toggleAlign(v,'center'),true);
+$('#writing-summary').onclick=()=>showChapterSummary();
+$('#writing-characters').onclick=()=>openReferenceTab('characters');
+$('#writing-relations').onclick=()=>openReferenceTab('relations');
+$('#writing-glossary').onclick=()=>openReferenceTab('glossary');
 $('#format-right').onclick=formatCommand(v=>toggleAlign(v,'right'));
 $('#format-clear').onclick=formatCommand(v=>{if(clearFormats(v)===null)toast(v.state.selection.main.empty?t('光标所在段落没有格式可清除。'):t('选中的文字没有格式可清除。'));});
 $('#format-review').onclick=()=>showFormatReview();
@@ -1514,7 +1783,17 @@ $('#new-doc').onclick=()=>{
     addDocument(newDocument(name,templateText(name,template,projectConfig(workspace,{name,path:(folder?folder+'/':'')+name})?.config?.formats)));
   },{label:t('创建文件')});bindNewFile($('#dialog-body'),workspace);
 };
-$('#doc-search').oninput=renderDocuments;
+// Searching reads every document's text; debounce so typing a query does not rebuild and rescan the list per key.
+let documentSearchTimer=0;
+function renderDocumentSearchSoon(){
+  clearTimeout(documentSearchTimer);
+  documentSearchTimer=setTimeout(()=>{documentSearchTimer=0;renderDocuments();},160);
+}
+$('#doc-search').oninput=renderDocumentSearchSoon;
+$('#doc-search').addEventListener('keydown',event=>{
+  if(event.key!=='Enter'&&event.key!=='Escape')return;
+  clearTimeout(documentSearchTimer);documentSearchTimer=0;renderDocuments();
+});
 $('#doc-list').onclick=e=>{
   if(projectLocked)return;
   const lazy=e.target.closest('[data-project-file]');
@@ -1687,6 +1966,16 @@ $('#outline-list').onclick=e=>{const b=e.target.closest('[data-row]');if(b){jump
 $('#chapter-search').oninput=()=>{outlineLimit=200;outlineRevision='';updateStats();};
 $('#export-chapters').onclick=()=>showChapterExport();
 $('#locate-chapter').onclick=()=>{$('#chapter-search').value='';outlineRevision='';updateStats();$('#outline-list .active')?.scrollIntoView({block:'center'});};
+$('#tidy-chapter').onclick=()=>showChapterTidy();
+$('#summary-chapter').onclick=()=>showChapterSummary();
+for(const button of document.querySelectorAll('[data-reference-tab]'))button.onclick=()=>openReferenceTab(button.dataset.referenceTab);
+$('#reference-open-relations').onclick=()=>{const doc=referencePlanningDocs()[0];if(doc)openPlanningRelations(doc.id).catch(fail);};
+$('#reference-new-relations').onclick=()=>createReferencePlanningDoc();
+$('#reference-new-relations-2').onclick=()=>createReferencePlanningDoc();
+$('#reference-new-glossary').onclick=()=>createReferenceGlossaryDoc();
+$('#reference-characters').onclick=e=>{const card=e.target.closest('[data-planning-doc]');if(card)openPlanningRelations(card.dataset.planningDoc,card.dataset.node).catch(fail);};
+$('#reference-relations').onclick=e=>{const card=e.target.closest('[data-relation-doc]');if(card)openPlanningRelations(card.dataset.relationDoc).catch(fail);};
+$('#reference-glossary-files').onclick=e=>{const button=e.target.closest('[data-glossary-doc]');if(button){switchDocument(button.dataset.glossaryDoc);setSidebar('outline',false);}};
 $('#append-chapter').onclick=()=>{
   const idx=ensureIndex();
   // i18n-data: file names, matching text and editable defaults stay as written
@@ -1714,6 +2003,11 @@ function setSidebar(name,open,animate=true){
   $('#outline-toggle').setAttribute('aria-expanded',String(document.body.classList.contains('show-outline')));
   $('#mobile-library').classList.toggle('active-tool',document.body.classList.contains('show-library'));
   $('#outline-toggle').classList.toggle('active-tool',document.body.classList.contains('show-outline'));
+  // The outline is only built while its panel is open (see renderOutline); opening it refreshes the list.
+  if(name==='outline'&&open&&!home&&view){outlineRevision='';updateStats();}
+  // The file list is only built while its drawer is open; opening it fills the rows that were skipped.
+  if(name==='library'&&open&&workspace){fileListRevision='';renderDocuments();}
+  renderWritingTools();
 }
 $('#outline-toggle').onclick=()=>{
   if(pageName==='reader'){reader?.toggleOutline();return;}
@@ -1726,9 +2020,9 @@ $('#outline-toggle').onclick=()=>{
   setSidebar('outline',!document.body.classList.contains('show-outline'));
 };
 $('#mobile-library').onclick=()=>{
-  workspace.settings.libraryOpen=!document.body.classList.contains('show-library');
-  if(workspace.settings.libraryOpen)renderDocuments();
-  setSidebar('library',workspace.settings.libraryOpen,true);
+  const open=!document.body.classList.contains('show-library');
+  workspace.settings.libraryOpen=open;
+  setSidebar('library',open,true);
   scheduleWorkspaceSave();
 };
 $('#close-outline').onclick=()=>{setSidebar('outline',false);$('#outline-toggle').focus({preventScroll:true});};
@@ -1864,6 +2158,52 @@ function setFontSize(value,persist=true){
   view?.requestMeasure();
   if(isPreview&&current()&&documentKind(current())==='HTML')renderPreview();
 }
+function applyEditorLineHeight(doc){
+  const height=projectConfig(workspace,doc)?.config?.editor?.lineHeight||1.8;
+  document.documentElement.style.setProperty('--editor-line-height',String(height));
+}
+function setEditorLineHeight(value){
+  const height=Math.max(1.2,Math.min(2.8,Math.round(Number(value)*10)/10));
+  document.documentElement.style.setProperty('--editor-line-height',String(height));
+  if(current())writeWorkPreference('editor','lineHeight',height);
+  view?.requestMeasure();
+}
+let snapshotTimer=0;
+function takeSnapshot(force=false){
+  if(!workspace||!current()||!view)return;
+  const doc=current();if(documentKind(doc)==='PDF')return;
+  let text='';try{text=view.state.doc.toString();}catch(error){return;}
+  if(!text)return;
+  const list=readSnapshots();
+  if(!force&&!shouldSnapshot(list,{id:doc.id,text}))return;
+  addSnapshot(list,{id:doc.id,name:doc.name,text});
+}
+function showSnapshots(){
+  const list=readSnapshots().slice().sort((a,b)=>b.at-a.at);
+  if(!list.length){openModal(t('本地快照'),`<p class="blank">${t('还没有快照。编辑一会儿后会自动留一份。')}</p>`,null,{noSubmit:true});return;}
+  const options=list.map((item,index)=>`<option value="${index}">${esc(snapshotTitle(item))}</option>`).join('');
+  openModal(t('本地快照'),`<label>${t('选择要恢复的快照')}<select id="snapshot-pick" size="8">${options}</select></label><p class="blank">${t('恢复会新建一个文稿，不会覆盖当前内容；最多保留 7 天。')}</p>`,()=>{
+    const item=list[Number($('#snapshot-pick').value)];if(!item)return false;
+    const at=new Date(item.at),pad=value=>String(value).padStart(2,'0');
+    const stamp=`${at.getFullYear()}-${pad(at.getMonth()+1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    addDocument(newDocument(item.name.replace(/(\.[^.]+)$/,'')+' '+say('快照','snapshot')+' '+stamp+'.md',item.text));
+    toast(t('已恢复为新文稿'));return true;
+  });
+}
+function showAppearance(){
+  const height=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-line-height'))||1.8;
+  openModal(t('字号与行距'),`<div class="ui-setting-row"><strong>${t('文字字号')}</strong><span class="ui-stepper"><button type="button" id="quick-size-down" aria-label="${t('减小字号')}">−</button><input id="quick-size-value" type="number" value="${textFontSize}" min="10" max="40" readonly aria-label="${t('文字字号')}"><button type="button" id="quick-size-up" aria-label="${t('增大字号')}">＋</button></span></div><label>${t('行距')}<select id="quick-line-height">${[1.4,1.6,1.8,2,2.2].map(value=>`<option value="${value}" ${Math.abs(value-height)<0.05?'selected':''}>${value}</option>`).join('')}</select></label><p class="blank">${t('字号和行距只影响当前作品的排版。')}</p>`,null,{noSubmit:true});
+  const field=$('#quick-size-value');
+  const step=delta=>{setFontSize(textFontSize+delta);field.value=textFontSize;};
+  $('#quick-size-down').onclick=()=>step(-1);
+  $('#quick-size-up').onclick=()=>step(1);
+  $('#quick-line-height').onchange=event=>{setEditorLineHeight(event.target.value);save();};
+}
+// Snapshotting copies the whole document into localStorage; run it when the thread is idle, never mid-keystroke.
+// Composition previews are DOM-only; once committed, the status line, format buttons and counts refresh together.
+document.addEventListener('compositionend',()=>{if(view){queueStats();queueFormatTools();}},true);
+setInterval(()=>idleRun(()=>takeSnapshot(),3000),120000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)takeSnapshot();});
 if(!native||['android','windows'].includes(environment?.platform))bindTextZoom($('.paper'),()=>textFontSize,setFontSize,()=>{save();toast(say(`文字字号 ${textFontSize} px`,`Font size ${textFontSize} px`));});
 window.wenzhouNativeScale=factor=>{
   if(planningPreview())return;
@@ -1911,6 +2251,19 @@ $('#quick-chapter-bottom').onclick=()=>jump(chapterPosition(view.state.doc.toStr
 // Keep the editor selection and mobile keyboard when operating the quick tools.
 document.querySelectorAll('.quickbar button').forEach(b=>b.addEventListener('mousedown',e=>e.preventDefault()));
 $('#quick-git').onclick=()=>repositoryView.gitDocument();
+$('#quick-appearance').onclick=()=>showAppearance();
+function cloudHost(){
+  return {
+    get workspace(){return workspace;},native,transport,escape:esc,save,saveWorkspace,exportBinary,toast,openModal,closeModal,
+    canShareFile:native&&environment?.platform==='android',
+    restore:bytes=>previewBackupRestore(bytes),
+    applyWorkspace:(candidate,receipt)=>{
+      if(!candidate?.documents)throw Error(say('同步结果无效，未改动本地文稿。','The sync result is invalid; local documents were not changed.'));
+      saveWorkspace(candidate);
+      adoptProjectState(candidate,receipt||{});
+    }
+  };
+}
 let settingsOpening=0;
 async function showSettings(group){
   const request=++settingsOpening;
@@ -1928,6 +2281,9 @@ async function showSettings(group){
       },
       palettes:allPalettes,customPalettes,maxPalettes:MAX_CUSTOM_PALETTES,
       canCreateVela:()=>!workspace.documents.some(doc=>documentKind(doc)==='VELA'&&documentPath(doc)!==GLOBAL_VELA_PATH&&configFolder(documentPath(doc))===currentScope()),
+      nutstoreSummary,
+      openNutstoreSync:()=>showNutstoreSync(cloudHost()),
+      openEncryptedBackup:()=>showEncryptedBackup(cloudHost()),
       paletteEditor:(id,from)=>showPaletteEditor(id,from),toast,save,openModal,close:closeModal,
       changed:async(name,value)=>{
         const settings=workspace.settings;
@@ -1953,7 +2309,7 @@ async function showSettings(group){
           if(['novelLineNumbers','autoNouns','highlightTerms','glossaryPanel'].includes(name))writeWorkPreference('editor',name==='novelLineNumbers'?'lineNumbers':name,value);
           settings[name]=value;
           if(name==='novelLineNumbers')refreshLineNumbers();
-          if(['autoNouns','highlightTerms','glossaryPanel','richText'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
+          if(['autoNouns','highlightTerms','glossaryPanel','richText','longDocPlain'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
         }
         save();
       },
@@ -1985,8 +2341,11 @@ async function showSettings(group){
           // i18n-data: the configuration section key is a stable selector.
           $('[data-vela-section="章节"]')?.click();$('#vela-form [name=titleTemplates]')?.focus();
         });
+        bind('nutstore-sync',()=>showNutstoreSync(cloudHost()));
+        bind('encrypted-backup',()=>showEncryptedBackup(cloudHost()));
         bind('backup-all',()=>exportText('Vela-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(workspace,null,2)).catch(fail));
-        bind('restore-backup',()=>pickBackupFile().then(bytes=>{if(bytes)previewBackupRestore(bytes);}).catch(fail));
+        bind('restore-backup',()=>pickBackupFile().then(bytes=>{if(!bytes)return;if(isEncryptedBackup(bytes)){showEncryptedRestore(bytes,cloudHost());return;}previewBackupRestore(bytes);}).catch(fail));
+        bind('snapshots',()=>showSnapshots());
         bind('show-licenses',()=>{
           const licenses=window.WENZHOU_LICENSES||[];
           openModal(t('开源许可'),`<label>${t('组件')}<select id="license-component">${licenses.map((item,i)=>`<option value="${i}">${esc(item.name)}</option>`).join('')}</select></label><textarea id="license-text" rows="15" readonly aria-label="${t('许可全文')}" style="font-family:monospace;font-size:var(--text-xs)"></textarea>`,null,{noSubmit:true});
@@ -2106,6 +2465,7 @@ $('#commands').onclick=()=>{
     {name:t('本地历史与恢复'),key:'',run:showLocalHistory},
     {name:t('导出章节文本…'),key:'',run:showChapterExport},
     {name:t('复制本章文本'),key:'',run:copyCurrentChapter},
+    {name:say('文字转图片…','Text to image…'),key:'',run:()=>showTextImage()},
     {name:t('导出全书为 HTML（保留格式）'),key:'',run:exportBookHtml},
     {name:t('导出 EPUB…'),key:'',run:()=>showEpubExport()}
   ]),
@@ -2123,7 +2483,7 @@ $('#commands').onclick=()=>{
     {name:t('管理样式…'),key:'',run:()=>showStyleManager()}
   ]),
     ...group(t('外观'),[{name:t('自定义配色…'),key:'',run:()=>showPaletteEditor()}]),
-    ...group(t('写作工具'),(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))),
+    ...group(t('写作工具'),[{name:t('整理本章…'),key:'',run:()=>showChapterTidy()},{name:t('本章梗概…'),key:'',run:()=>showChapterSummary()},{name:t('人物档案…'),key:'',run:()=>openReferenceTab('characters')},{name:t('关系网…'),key:'',run:()=>openReferenceTab('relations')},{name:t('词典…'),key:'',run:()=>openReferenceTab('glossary')},...(editing?.commands()||[]).map(item=>({...item,name:t(item.name)}))]),
     ...group(t('界面与快捷键'),shortcuts.map(([id,,key,name])=>({name:t(name),key,run:()=>runAction(id)}))),
     ...group(t('插件'),[...(plugins?.commands.values()||[])].map(command=>({name:command.title,key:command.shortcut||'',run:()=>plugins.execute(command.name)})))
   ];
@@ -2165,12 +2525,130 @@ function showLocalHistory(){
 async function copyText(text){if(native)await transport('clipboardWrite',{text});else await navigator.clipboard.writeText(text);}
 /** Current chapter index for the cursor, so dialogs and commands default to the chapter being written. */
 const {showChapterExport,showEpubExport,exportBookHtml,copyCurrentChapter}=createExportDialogs(withState({current,ensureIndex,openModal,closeModal,toast,save,copyText,stylesFor,exportImages,exportTables}));
+/** Turn the selection, or the chapter under the cursor, into a shareable PNG without touching the manuscript. */
+function showTextImage(selectionText){
+  const doc=current();
+  if(!doc)return;
+  if(!['TXT','MD','TEX'].includes(documentKind(doc))){
+    toast(say('文字转图片目前支持 TXT、Markdown 和 TeX 文稿。','Text to image supports TXT, Markdown and TeX documents.'));
+    return;
+  }
+  const full=view?.state.doc.toString()??doc.text??'';
+  let chapterText=full,chapterTitle=say('全文','Full text');
+  if(view&&documentKind(doc)==='TXT'){
+    const row=view.state.doc.lineAt(view.state.selection.main.head).number-1,section=Writer.sectionAt(ensureIndex(),row),
+      last=view.state.doc.lines,fromLine=Math.min(last,Math.max(1,section.bodyRow+1)),toLine=Math.min(last,Math.max(fromLine,section.endRow)),
+      from=view.state.doc.line(fromLine).from,to=view.state.doc.line(toLine).to;
+    chapterText=full.slice(from,to).trim();
+    if(section.heading)chapterTitle=section.title;
+  }
+  const text=String(selectionText??chapterText??'').trim();
+  if(!text){toast(say('当前章节没有可转图的文字。','There is no text to turn into an image.'));return;}
+  const session=openModal(say('文字转图片','Text to image'),'<div id="text-image-root"></div>',null,{noSubmit:true});
+  const dialog=$('#dialog');
+  dialog.classList.add('text-image-dialog');
+  session.onDispose(()=>dialog.classList.remove('text-image-dialog'));
+  mountTextImage($('#text-image-root'),{
+    text,chapterText,chapterTitle,
+    docName:(doc.name||'').replace(/\.[^.]+$/,''),
+    exportBinary,toast,session
+  });
+}
+
+function currentChapterSummary(){
+  const doc=current();
+  if(isPreview||!view||!doc||documentKind(doc)!=='TXT')return null;
+  const idx=ensureIndex(),row=view.state.doc.lineAt(view.state.selection.main.head).number-1,section=Writer.sectionAt(idx,row);
+  if(!section||section.kind==='preamble')return null;
+  const index=idx.sections.indexOf(section),keys=chapterKeys(idx),key=keys[index];
+  if(!key)return null;
+  return {doc,full:view.state.doc.toString(),section,key,title:section.heading?section.title:t('全文'),summary:summaryText(currentChapterSummaries(doc)[key])};
+}
+/** Edit the current chapter's summary; it is stored in the work .vela, not in the TXT. */
+function showChapterSummary(){
+  const chapter=currentChapterSummary();
+  if(!chapter){toast(say('请把光标放在有标题的章节内。','Place the cursor inside a titled chapter first.'));return;}
+  const existing=chapter.summary,
+    html=`<div class="chapter-summary-editor">
+      <p class="chapter-summary-heading">${esc(chapter.title)}</p>
+      <label class="chapter-summary-field">${t('梗概')}
+        <textarea id="chapter-summary-input" name="summary" rows="6" maxlength="${MAX_CHAPTER_SUMMARY}" placeholder="${esc(t('写一段本章梗概，方便回看和检索。'))}">${esc(existing)}</textarea>
+      </label>
+      <div class="chapter-summary-meta"><small>${t('保存在作品 .vela 中，随同步和备份。')}</small><span id="chapter-summary-count"></span></div>
+      ${existing?`<button type="button" id="chapter-summary-clear" class="text-button">${t('清除梗概')}</button>`:''}
+    </div>`;
+  openModal(say('本章梗概','Chapter summary'),html,async form=>{
+    if(projectLocked)throw Error(t('项目正在提交，请稍后编辑。'));
+    if(current()!==chapter.doc||view.state.doc.toString()!==chapter.full)throw Error(t('文稿已变化，请重新打开本章梗概。'));
+    const raw=String(form.get('summary')??'');
+    if([...raw].length>MAX_CHAPTER_SUMMARY)throw Error(say(`梗概最多 ${MAX_CHAPTER_SUMMARY} 字。`,`A summary can be at most ${MAX_CHAPTER_SUMMARY} characters.`));
+    const text=sanitizeChapterSummary(raw);
+    if(text===existing.trim()){toast(say('没有修改。','No changes.'));return true;}
+    const result=setChapterSummary(workspace,chapter.doc,{key:chapter.key,title:chapter.section.title||chapter.title,summary:text});
+    if(!result)throw Error(t('梗概保存失败，请检查作品 .vela 配置。'));
+    editorStates.delete(result.doc.id);
+    if(!save())throw Error(t('保存失败'));
+    if(result.created)renderDocuments();
+    outlineRevision='';updateStats();
+    toast(text?say('本章梗概已保存。','Chapter summary saved.'):say('本章梗概已清除。','Chapter summary cleared.'));
+    return true;
+  },{label:t('保存')});
+  const input=$('#chapter-summary-input'),count=$('#chapter-summary-count'),update=()=>{if(count)count.textContent=`${[...input.value].length} / ${MAX_CHAPTER_SUMMARY}`;};
+  input.addEventListener('input',update);update();
+  $('#chapter-summary-clear')?.addEventListener('click',()=>{input.value='';update();input.focus();});
+}
+
+function currentTidyChapter(){
+  const doc=current();
+  if(isPreview||!view||!doc||documentKind(doc)!=='TXT')return null;
+  const full=view.state.doc.toString(),
+    row=view.state.doc.lineAt(view.state.selection.main.head).number-1,
+    section=Writer.sectionAt(ensureIndex(),row),last=view.state.doc.lines,
+    startRow=section.heading?section.row+1:section.bodyRow,
+    endRow=Math.min(last,section.endRow),
+    from=startRow>=last?full.length:view.state.doc.line(startRow+1).from,
+    to=endRow<last?view.state.doc.line(endRow+1).from:full.length;
+  return {doc,full,section,from,to,body:full.slice(from,to),hasNext:endRow<last,title:section.title||doc.name};
+}
+/** Rebuild the current TXT chapter body with paragraph spacing and first-line indents. */
+function showChapterTidy(){
+  const chapter=currentTidyChapter();
+  if(!chapter){toast(say('整理本章目前只支持 TXT 文稿。','Tidy chapter currently supports TXT documents only.'));return;}
+  if(!chapter.body.trim()){toast(say('本章没有可整理的正文。','This chapter has no body text to tidy.'));return;}
+  const session=openModal(say('整理本章','Tidy chapter'),'<div id="chapter-tidy-root"></div>',null,{noSubmit:true});
+  const dialog=$('#dialog');
+  dialog.classList.add('chapter-tidy-dialog');
+  session.onDispose(()=>dialog.classList.remove('chapter-tidy-dialog'));
+  mountChapterTidy($('#chapter-tidy-root'),{
+    body:chapter.body,title:chapter.title,close:closeModal,toast,
+    onApply:(text,result)=>{
+      if(projectLocked)throw Error(t('项目正在提交，请稍后编辑。'));
+      if(current()!==chapter.doc||view.state.doc.toString()!==chapter.full)
+        throw Error(t('文稿已变化，请重新打开整理。'));
+      const formats=formatsOf(view.state),
+        prefix=chapter.section.heading?'\n':'',
+        suffix=chapter.hasNext?'\n\n':'',
+        insert=prefix+text+suffix,
+        mapped=formats&&mapChapterFormats(formats,{bodyFrom:chapter.from,bodyTo:chapter.to,segments:result.segments,prefixLength:prefix.length,newLength:text.length,insertLength:insert.length});
+      view.dispatch({
+        changes:{from:chapter.from,to:chapter.to,insert},
+        effects:mapped?[setFormats.of(mapped)]:[],
+        userEvent:'input.tidy',
+        scrollIntoView:true
+      });
+      if(!save())throw Error(t('保存失败'));
+      toast(say('已整理本章，可用 Ctrl+Z 撤回。','Chapter tidied. Undo with Ctrl+Z.'));
+      closeModal();
+    }
+  });
+}
+
 async function pickBackupFile(){
-  if(native){const files=await transport('import',{}),file=files?.[0];if(!file)return null;return typeof file.text==='string'?new TextEncoder().encode(file.text):fromBase64(file.data);}
+  if(native){const files=await transport('importBackup',{}),file=files?.[0];if(!file)return null;return typeof file.data==='string'?fromBase64(file.data):new TextEncoder().encode(file.text||'');}
   return new Promise(resolve=>{
     const input=document.createElement('input');
     input.type='file';
-    input.accept='.json,application/json';
+    input.accept='.velabackup,.json,application/json,application/octet-stream';
     input.onchange=async()=>{const file=input.files[0];resolve(file?new Uint8Array(await file.arrayBuffer()):null);};
     input.oncancel=()=>resolve(null);
     input.click();
@@ -2425,7 +2903,8 @@ async function boot(){try{
     },addFile:(name,text)=>addDocument(newDocument(fileName(name),text)),toast,fail,refreshCommands:refreshPluginCommands,ui:pluginUi,message:(title,message)=>pluginDialog(title,message,'alert'),confirm:(title,message)=>pluginDialog(title,message,'confirm'),prompt:(title,value)=>pluginDialog(title,'','prompt',value)});
   // English waits for its dictionary chunk; if that fails the app stays in Chinese rather than not starting.
   await initI18n(workspace.settings.language).catch(fail);
-  renderAppLabels();
+  // Chinese already rendered its labels at module load; only a translated shell needs the second pass.
+  if(workspace.settings.language==='en')renderAppLabels();
   texCompiler=new TexCompiler({manageComponents:showPlugins,workspace:()=>workspace,plugins:()=>plugins,project:doc=>projectConfig(workspace,doc)});
   createTexPreview=()=>new PdfPreview({compiler:texCompiler,fail,jump:(path,line)=>{
       const folder=projectConfig(workspace,current())?.folder||parentPath(documentPath(current())),doc=workspace.documents.find(doc=>documentPath(doc)===(folder?folder+'/':'')+path)||current();
@@ -2517,6 +2996,8 @@ async function boot(){try{
     $('#recover-data').onclick=()=>exportText('文舟-恢复数据.json',readWorkspace()||'').catch(fail);
     document.querySelectorAll('button').forEach(b=>{if(b.id!=='recover-data')b.disabled=true;});
   }}
+window.wenzhouShowTextImage=showTextImage;
+window.wenzhouShowChapterTidy=showChapterTidy;
 window.wenzhouBack=()=>{
  if(closeAppChoices())return true;
  if($('#dialog').open){closeModal();return true;}

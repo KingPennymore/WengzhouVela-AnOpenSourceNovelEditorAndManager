@@ -1,6 +1,7 @@
 import {t} from './i18n.mjs';
 import {readFormat,object,string,finite,optional,reference,writeFormat} from './structured-formats.mjs';
 import {MB} from './text-utils.mjs';
+import {ALIAS_MAX,ALIAS_LENGTH,PROFILE_MAX,PROFILE_LABEL_LENGTH,PROFILE_VALUE_LENGTH,AVATAR_TOTAL_MAX,validAvatar} from './character-profile.mjs';
 
 export function parseOutline(text){
   const v=readFormat(text,4*MB),nodes=object(v.nodes,'nodes'),ids=Object.keys(nodes);
@@ -9,13 +10,35 @@ export function parseOutline(text){
   if(v.view!==undefined&&!['tree','graph','outline','relations'].includes(v.view))
     throw Error(t('大纲视图无效。'));
   const parents=new Map();
+  let avatarSize=0;
   for(const id of ids){
     if(!id||id.length>160)
       throw Error(t('节点 ID 无效。'));
     const n=object(nodes[id],'节点');
     string(n.title,'title');
-    for(const key of ['summary','detail','status','color'])
+    for(const key of ['summary','detail','status','color','role'])
       optional(n,key,string);
+    if(n.role&&n.role.length>80)
+      throw Error(t('身份最多 80 字符。'));
+    if(n.avatar!==undefined){
+      optional(n,'avatar',string);
+      if(n.avatar&&!validAvatar(n.avatar))
+        throw Error(t('头像数据无效。'));
+      avatarSize+=n.avatar?.length||0;
+    }
+    if(n.aliases!==undefined&&(!Array.isArray(n.aliases)||n.aliases.length>ALIAS_MAX||n.aliases.some(alias=>typeof alias!=='string'||!alias.trim()||alias.length>ALIAS_LENGTH)))
+      throw Error(t('别名无效。'));
+    if(n.profile!==undefined){
+      if(!Array.isArray(n.profile)||n.profile.length>PROFILE_MAX)
+        throw Error(t('自定义条目无效。'));
+      for(const item of n.profile){
+        object(item,'自定义条目');
+        string(item.label,'label');
+        string(item.value,'value');
+        if(!item.label.trim()||!item.value.trim()||item.label.length>PROFILE_LABEL_LENGTH||item.value.length>PROFILE_VALUE_LENGTH)
+          throw Error(t('自定义条目无效。'));
+      }
+    }
     if(n.color&&!/^#[\da-f]{3}(?:[\da-f]{3}|[\da-f]{5})?$/i.test(n.color))
       throw Error(t('节点颜色无效。'));
     if(n.tags!==undefined&&(!Array.isArray(n.tags)||n.tags.some(tag=>typeof tag!=='string')))
@@ -92,6 +115,8 @@ export function parseOutline(text){
     visited.add(id);
     todo.push(...nodes[id].children);
   }
+  if(avatarSize>AVATAR_TOTAL_MAX)
+    throw Error(t('人物头像总大小超过限制，请移除部分头像。'));
   if(visited.size!==ids.length)
     throw Error(t('树结构包含循环。'));
   if(!Array.isArray(v.edges)||v.edges.length>10000)

@@ -63,19 +63,24 @@ export function readWorkspace(){
 // and the save falls back to the full JSON (still the only path for the browser and for older shells).
 let baseline=null;
 const newSaveId=()=>crypto.randomUUID();
-function remember(value,saveId){
-  baseline={saveId,storage:value.storage?.id||'',texts:new Map(value.documents.map(doc=>[doc.id,doc.text])),histories:new Map(Object.entries(value.localHistory||{}).map(([id,list])=>[id,{list,length:list?.length}]))};
+function remember(value,saveId,dirty=null){
+  const same=baseline&&baseline.storage===(value.storage?.id||''),texts=same?new Map(baseline.texts):new Map();
+  for(const doc of value.documents){
+    if(doc.textOmitted)continue;
+    if(!dirty||dirty.has(doc.id)||!texts.has(doc.id))texts.set(doc.id,doc.text);
+  }
+  baseline={saveId,storage:value.storage?.id||'',texts,histories:new Map(Object.entries(value.localHistory||{}).map(([id,list])=>[id,{list,length:list?.length}]))};
 }
 export function primeWorkspaceBaseline(value){
   const saveId=value.saveId;
   delete value.saveId;
   if(native&&typeof saveId==='string') remember(value,saveId);
 }
-export function workspaceDelta(value,base,id=newSaveId()){
+export function workspaceDelta(value,base,id=newSaveId(),dirty=null){
   const texts={},histories={},current=value.localHistory||{};
   const documents=value.documents.map(doc=>{
     const {text,...rest}=doc;
-    if(base.texts.get(doc.id)!==text) texts[doc.id]=text;
+    if(dirty===null?base.texts.get(doc.id)!==text:dirty.has(doc.id)||!base.texts.has(doc.id)) texts[doc.id]=text;
     return rest;
   });
   for(const [docId,list] of Object.entries(current)){
@@ -154,11 +159,11 @@ export async function readWorkspaceAsync(){
     return sync;
   }
 }
-function browserDelta(value,base,serial){
+function browserDelta(value,base,serial,dirty=null){
   const texts={},histories={},current=value.localHistory||{};
   const documents=value.documents.map(doc=>{
     const {text,...rest}=doc;
-    if(base.texts.get(doc.id)!==text) texts[doc.id]=text;
+    if(dirty===null?base.texts.get(doc.id)!==text:dirty.has(doc.id)||!base.texts.has(doc.id)) texts[doc.id]=text;
     return rest;
   });
   for(const [docId,list] of Object.entries(current)){
@@ -172,21 +177,23 @@ function browserDelta(value,base,serial){
 function rememberBrowser(value,serial){
   browserBaseline={serial,texts:new Map(value.documents.map(doc=>[doc.id,doc.text])),histories:new Map(Object.entries(value.localHistory||{}).map(([id,list])=>[id,{list,length:list?.length}]))};
 }
-export async function saveWorkspaceAsync(value){
+export async function saveWorkspaceAsync(value,dirty=new Set()){
   const epoch=++saveEpoch,start=performance.now(),serial=browserSerial=Math.max(Date.now(),browserSerial+1);
+  const deltaNative=native&&baseline&&baseline.storage===(value.storage?.id||'')&&typeof window.WenzhouNative.writeWorkspaceDelta==='function';
   // Capture strings/references before yielding. A later edit must never advance this save's baseline.
+  // Native delta saves may omit unchanged texts; every other mode still needs the whole JSON.
   const snapshot={
     ...value,documents:value.documents.map(doc=>{
       const {text,...rest}=doc;
-      return {...rest,text:doc.text};
+      return deltaNative&&!dirty.has(doc.id)?rest:{...rest,text:doc.text};
     }),localHistory:{...value.localHistory}
   };
-  let id=newSaveId(),mode=native&&baseline&&baseline.storage===(snapshot.storage?.id||'')&&typeof window.WenzhouNative.writeWorkspaceDelta==='function'
+  let id=newSaveId(),mode=deltaNative
     ?'delta'
     :native?'full':browserBaseline?'browser-delta':'browser';
   let payload=mode==='delta'
-    ?workspaceDelta(snapshot,baseline,id)
-    :mode==='browser-delta'?browserDelta(snapshot,browserBaseline,serial):native?{...snapshot,saveId:id}:snapshot;
+    ?workspaceDelta(snapshot,baseline,id,dirty)
+    :mode==='browser-delta'?browserDelta(snapshot,browserBaseline,serial,dirty):native?{...snapshot,saveId:id}:snapshot;
   let encoded;
   try{
     encoded=await serializer(payload,mode,serial);
@@ -212,12 +219,13 @@ export async function saveWorkspaceAsync(value){
       if(!String(error.message).includes('E_DELTA_BASE')) throw error;
       mode='full';
       id=newSaveId();
-      encoded=await serializer({...snapshot,saveId:id},mode,serial);
+      const full={...value,documents:value.documents.map(doc=>({...doc,text:doc.text})),localHistory:{...value.localHistory}};
+      encoded=await serializer({...full,saveId:id},mode,serial);
       if(epoch!==saveEpoch) return false;
       result=await apply(encoded.json);
     }
     if(epoch!==saveEpoch||result?.superseded) return false;
-    remember(snapshot,id);
+    remember(snapshot,id,dirty);
   }
   if(mode==='browser') rememberBrowser(snapshot,serial);
   if(mode==='browser-delta') rememberBrowser(snapshot,serial);
@@ -225,14 +233,14 @@ export async function saveWorkspaceAsync(value){
   Object.assign(workspaceSaveStats,{mode:'background-'+mode,bytes:encoded.bytes,milliseconds:performance.now()-start});
   return true;
 }
-export function saveWorkspace(value){
+export function saveWorkspace(value,dirty=new Set()){
   saveEpoch++;
   const start=performance.now();
   if(native){
     if(baseline&&typeof window.WenzhouNative.writeWorkspaceDelta==='function'&&baseline.storage===(value.storage?.id||'')){
-      const delta=workspaceDelta(value,baseline),data=JSON.stringify(delta),result=window.WenzhouNative.writeWorkspaceDelta(data);
+      const delta=workspaceDelta(value,baseline,newSaveId(),dirty);const data=JSON.stringify(delta);const result=window.WenzhouNative.writeWorkspaceDelta(data);
       if(result==='ok'){
-        remember(value,delta.id);
+        remember(value,delta.id,dirty);
         Object.assign(workspaceSaveStats,{mode:'delta',bytes:data.length,milliseconds:performance.now()-start});
         return;
       }
@@ -240,7 +248,7 @@ export function saveWorkspace(value){
     }
     const saveId=newSaveId(),data=JSON.stringify({...value,saveId}),result=window.WenzhouNative.writeWorkspace(data);
     if(result!=='ok') throw new Error(result);
-    remember(value,saveId);
+    remember(value,saveId,dirty);
     Object.assign(workspaceSaveStats,{mode:'full',bytes:data.length,milliseconds:performance.now()-start});
     return;
   }

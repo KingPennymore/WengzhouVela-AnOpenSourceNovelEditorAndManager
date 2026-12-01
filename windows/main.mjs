@@ -14,6 +14,7 @@ import {ProjectStore} from './project-store.mjs';
 import {attachProjectUI} from './project-ui.mjs';
 import {Downloads} from './downloads.mjs';
 import {BackgroundWorkspaceSave} from './workspace-save.mjs';
+import {createNutstoreBridge} from './nutstore.mjs';
 
 const directory=path.dirname(fileURLToPath(import.meta.url)),PAGE='vela://editor/web/index.html',qa=process.env.VELA_QA==='1';
 // npm needs a three-part version (0.9.8-1); the app reports the release version (0.9.8.1) from velaVersion.
@@ -33,7 +34,7 @@ function rememberAppearance(data){
   if(!['light','dark','system'].includes(data.theme)||!hex.test(data.light||'')||!hex.test(data.night||''))return;
   try{atomic(path.join(files.base,'appearance.json'),Buffer.from(JSON.stringify({theme:data.theme,light:data.light,night:data.night})));}catch{/* Launch colours are cosmetic. */}
 }
-let main,files,backgroundSave,github,ai,projectFiles,downloads,closePluginPreviews,closing=false,readerSession;const readerOptions=new Map();const previews=new Set();
+let main,files,backgroundSave,github,ai,nutstore,projectFiles,downloads,closePluginPreviews,closing=false,readerSession;const readerOptions=new Map();const previews=new Set();
 const assets=app.isPackaged?path.join(process.resourcesPath,'web'):path.resolve(directory,'../dist/web');
 const icon=app.isPackaged?path.join(process.resourcesPath,'icon.png'):path.resolve(directory,'../AppScope/resources/base/media/app_icon_1024.png');
 const failure=error=>JSON.stringify({ok:false,error:error.message||'操作失败。',...(typeof error.code==='string'&&/^E_[A-Z_]+$/.test(error.code)?{code:error.code,details:error.details||{},retryable:!!error.retryable}:{})}),success=value=>JSON.stringify({ok:true,value:value??null});
@@ -89,6 +90,17 @@ async function dispatch(operation,data){
   if(operation==='saveWorkspace'){if(projectFiles.busy)throw Object.assign(Error('项目正在提交，请稍后保存。'),{code:'E_CONFLICT'});return backgroundSave.save(data.data,data.delta===true);}
   if(projectFiles.busy&&['manageFiles','restoreTrash','writeWorkspaceFiles'].includes(operation))throw Object.assign(new Error('项目正在提交，请稍后重试。'),{code:'E_CONFLICT'});
   switch(operation){
+    case 'nutstoreStatus':return nutstore.status();
+    case 'nutstoreLogin':return nutstore.login(data.email,data.password);
+    case 'nutstoreLogout':return nutstore.logout();
+    case 'nutstoreRequest':return nutstore.request(data);
+    case 'importBackup':{
+      const result=await dialog.showOpenDialog(main,{properties:['openFile'],filters:[{name:'Vela encrypted backup',extensions:['velabackup','json']}]});
+      if(result.canceled)return [];
+      const file=result.filePaths[0];
+      if(fs.statSync(file).size>32*1024*1024)throw Error('备份文件超过 32 MB。');
+      return [{name:path.basename(file),data:fs.readFileSync(file).toString('base64')}];
+    }
     case 'ai':return ai.call(data);
     case 'project':if(typeof data.request!=='string'||data.request.length>64*1024*1024)throw Object.assign(new Error('项目请求过大。'),{code:'E_LIMIT'});return projectFiles.call(data.action,data.owner,JSON.parse(data.request)).catch(error=>{if(/^E_/.test(error.code))throw error;const code=['ENOSPC','EDQUOT'].includes(error.code)?'E_QUOTA':error.code==='ENOENT'?'E_NOT_FOUND':['EACCES','EPERM'].includes(error.code)?'E_PERMISSION':'E_INVALID_DATA';throw Object.assign(new Error(code==='E_QUOTA'?'存储空间不足，原始数据已保留。':'项目文件操作失败，原始数据已保留。'),{code,details:{},retryable:false});});
     case 'initializeStorage':case 'refreshFolder':return files.scan();
@@ -117,7 +129,7 @@ async function dispatch(operation,data){
 }
 if(!qa&&!app.requestSingleInstanceLock())app.quit();else{
   app.on('second-instance',()=>{if(main){if(main.isMinimized())main.restore();main.focus();}});
-  app.whenReady().then(async()=>{files=new WorkspaceStorage(app.getPath('userData'));backgroundSave=new BackgroundWorkspaceSave(files.base);projectFiles=new ProjectStore(files);const credentials=createCredentials(files.base,safeStorage);github=new GitHubBridge({request,credentials});ai=new AiBridge({credentials,fetch:net.fetch.bind(net)});
+  app.whenReady().then(async()=>{files=new WorkspaceStorage(app.getPath('userData'));backgroundSave=new BackgroundWorkspaceSave(files.base);projectFiles=new ProjectStore(files);const credentials=createCredentials(files.base,safeStorage);nutstore=createNutstoreBridge({credentials});github=new GitHubBridge({request,credentials});ai=new AiBridge({credentials,fetch:net.fetch.bind(net)});
   readerSession=session.fromPartition('persist:vela-reader');readerSession.protocol.handle('https',request=>{const url=new URL(request.url);return previewResponse(url,readerOptions.get(decodeURIComponent(url.pathname.slice(1)))||{reading:true});});
   const editorSession=session.fromPartition('persist:vela-editor');downloads=new Downloads({fetch:net.fetch.bind(net),directory:path.join(app.getPath('temp'),'vela-downloads-'+process.pid),version:VERSION,notify:detail=>{if(main&&!main.isDestroyed())main.webContents.executeJavaScript('window.dispatchEvent(new CustomEvent("wenzhouDownload",{detail:'+JSON.stringify(detail)+'}))').catch(()=>{});}});
   editorSession.protocol.handle('vela',request=>{const url=new URL(request.url);return url.hostname==='asset'?projectFiles.resource(request):url.hostname==='editor'&&url.pathname.startsWith('/imports/')&&request.method==='GET'?downloads.response(url):assetResponse(url);});editorSession.protocol.handle('https',request=>previewResponse(new URL(request.url),{},true));
