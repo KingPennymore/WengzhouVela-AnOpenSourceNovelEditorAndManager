@@ -20,10 +20,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install SDK
-        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      # 运行器自带 Android SDK（ANDROID_HOME 已设置），只需补装本项目要用的组件。
+      - name: Install SDK packages
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Install dependencies
         run: npm ci
@@ -33,7 +36,7 @@ jobs:
           VELA_BUILD_FLAVOR: lite
         run: node scripts/build-android.mjs --release
 
-      - name: Sign with debug key
+      - name: Sign with a throwaway key
         run: |
           set -euo pipefail
           APK=$(ls dist/*unsigned.apk | head -1)
