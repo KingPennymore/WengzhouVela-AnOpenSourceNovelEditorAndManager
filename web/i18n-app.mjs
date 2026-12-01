@@ -235,4 +235,13 @@ export const appTranslations={
   'TXT 着重号':'TXT emphasis marks',
   'TXT 居中':'TXT centering',
   'LaTeX 排版组件':'LaTeX typesetting component',
+  '本地快照':'Local snapshots',
+  '还没有快照。编辑一会儿后会自动留一份。':'No snapshots yet. One is saved automatically after a while.',
+  '选择要恢复的快照':'Choose a snapshot to restore',
+  '恢复会新建一个文稿，不会覆盖当前内容；最多保留 7 天。':'Restoring creates a new document and never overwrites the current one. Snapshots are kept for 7 days.',
+  '已恢复为新文稿':'Restored as a new document',
+  '字号与行距':'Font size and line spacing',
+  '减小字号':'Decrease font size',
+  '增大字号':'Increase font size',
+  '字号和行距只影响当前作品的排版。':'Font size and line spacing apply to this work only.',
 };

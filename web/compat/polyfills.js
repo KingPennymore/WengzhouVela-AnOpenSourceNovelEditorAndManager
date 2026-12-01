@@ -241,3 +241,11 @@
     };
   }
 })();
+
+// 低端机标记：内核对不上时关掉毛玻璃等昂贵效果（对应样式见 scripts/compat-post.mjs 追加的规则）。
+(function () {
+  try {
+    var match = /Chrome\/(\d+)/.exec(navigator.userAgent || '');
+    if (match && Number(match[1]) < 95) document.documentElement.setAttribute('data-vela-low-end', '1');
+  } catch (error) { }
+})();

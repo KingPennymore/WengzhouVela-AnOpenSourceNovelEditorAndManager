@@ -1,7 +1,10 @@
 // 低版本 WebView 的样式降级：
-// 1. dvh 在 Chromium 108 之前不被识别，按 vh 处理（软键盘弹出时略有差异，但不会整块失效）。
-// 2. :has() 在 Chromium 105 之前不被识别，把选择器改写成 [data-vela-has~="ID"]，
-//    由 hasShim() 生成的运行时补丁维护这些属性（补丁并进 licenses.js，见 scripts/compat-post.mjs）。
+// 1. @layer 在 Chromium 99 之前不被识别，整层规则会被丢弃，这里按源码顺序拆平（优先级不变）。
+// 2. dvh 在 Chromium 108 之前不被识别，按 vh 处理。
+// 3. :is()/:where() 与多参数 :not() 需要 Chromium 88，这里展开成等价选择器。
+// 4. inset 简写在 Chromium 87 之前不被识别，展开成 top/right/bottom/left。
+// 5. :has() 需要 Chromium 105，改写成 [data-vela-has~="ID"]，由 hasShim() 维护属性
+//    （补丁并进 licenses.js，见 scripts/compat-post.mjs）。
 
 function splitTopLevel(text, separator) {
   const parts = [];
@@ -24,6 +27,33 @@ function splitTopLevel(text, separator) {
     }
   }
   parts.push({ text: text.slice(start), start, end: text.length });
+  return parts;
+}
+
+function splitSpaces(text) {
+  const parts = [];
+  let depth = 0;
+  let quote = '';
+  let current = '';
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quote) {
+      current += character;
+      if (character === '\\') current += text[++index] || '';
+      else if (character === quote) quote = '';
+      continue;
+    }
+    if (character === '"' || character === "'") { quote = character; current += character; continue; }
+    if (character === '(') depth++;
+    if (character === ')') depth--;
+    if (/\s/.test(character) && depth === 0) {
+      if (current) parts.push(current);
+      current = '';
+      continue;
+    }
+    current += character;
+  }
+  if (current) parts.push(current);
   return parts;
 }
 
@@ -72,13 +102,62 @@ export function rewriteHas(selectorList, rules) {
         rule = { id: 'h' + rules.next++, key, subject: subject || '*', inner };
         rules.all.push(rule);
       }
-      const id = rule.id;
-      output += selector.slice(cursor, open) + '[data-vela-has~="' + id + '"]';
+      output += selector.slice(cursor, open) + '[data-vela-has~="' + rule.id + '"]';
       cursor = close + 1;
     }
     return output + selector.slice(cursor);
   });
   return rewritten.join(',');
+}
+
+/** 多参数 :not(a,b) 需要 Chromium 88，改写为 :not(a):not(b)。 */
+export function rewriteNot(selector) {
+  let output = '';
+  let cursor = 0;
+  for (;;) {
+    const open = selector.toLowerCase().indexOf(':not(', cursor);
+    if (open < 0) break;
+    const close = matchingParen(selector, open + 4);
+    if (close < 0) break;
+    const parts = splitTopLevel(selector.slice(open + 5, close), ',');
+    output += selector.slice(cursor, open);
+    if (parts.length > 1) output += parts.map((part) => ':not(' + part.text.trim() + ')').join('');
+    else output += selector.slice(open, close + 1);
+    cursor = close + 1;
+  }
+  return output + selector.slice(cursor);
+}
+
+/** 把 :is()/:where() 展开成等价选择器；参数过多时保留原样，避免选择器爆炸。 */
+function expandOne(selector, depth = 0) {
+  if (depth > 4) return [selector];
+  const lower = selector.toLowerCase();
+  let index = -1;
+  let name = '';
+  for (const candidate of [':is(', ':where(']) {
+    const found = lower.indexOf(candidate);
+    if (found >= 0 && (index < 0 || found < index)) { index = found; name = candidate; }
+  }
+  if (index < 0) return [selector];
+  const close = matchingParen(selector, index + name.length - 1);
+  if (close < 0) return [selector];
+  const args = splitTopLevel(selector.slice(index + name.length, close), ',').map((part) => part.text.trim()).filter(Boolean);
+  if (!args.length || args.length > 24) return [selector];
+  const variants = new Set();
+  for (const argument of args) {
+    for (const expanded of expandOne(selector.slice(0, index) + argument + selector.slice(close + 1), depth + 1)) variants.add(expanded);
+  }
+  return [...variants].slice(0, 32);
+}
+
+/** 展开一个选择器列表里的 :is()/:where()，结果仍是一个选择器列表。 */
+export function expandSelectors(selectorList) {
+  const output = [];
+  for (const part of splitTopLevel(selectorList, ',')) {
+    const lead = (part.text.match(/^\s*/) || [''])[0];
+    for (const variant of expandOne(part.text.trim())) output.push(lead + variant);
+  }
+  return [...new Set(output)].join(',');
 }
 
 /** 遍历样式表，只改写选择器部分，不动声明块。 */
@@ -105,7 +184,12 @@ export function lowerHas(css, rules = { all: [], next: 1 }) {
     if (character === '{') {
       const prelude = css.slice(segmentStart, index);
       const isAtRule = prelude.trimStart().startsWith('@');
-      output += (isAtRule || !prelude.toLowerCase().includes(':has(') ? prelude : rewriteHas(prelude, rules)) + '{';
+      if (isAtRule) {
+        output += prelude + '{';
+      } else {
+        const modern = expandSelectors(rewriteNot(prelude));
+        output += (modern.toLowerCase().includes(':has(') ? rewriteHas(modern, rules) : modern) + '{';
+      }
       segmentStart = index + 1;
     } else if (character === '}') {
       output += css.slice(segmentStart, index + 1);
@@ -116,9 +200,71 @@ export function lowerHas(css, rules = { all: [], next: 1 }) {
   return { css: output, rules: rules.all };
 }
 
+/**
+ * @layer 是 Chromium 99 才支持的级联层。更旧的内核不认这个 at-rule，会把整块连同里面的规则一起丢掉——
+ * 文舟的样式几乎全写在层里，旧内核上等于没有样式表。这里按声明顺序把层拆平（层顺序与源码顺序一致，
+ * 因此优先级不变），同时丢掉顶部的 @layer 名称声明。
+ */
+export function unwrapLayers(css) {
+  let output = '';
+  let start = 0;
+  let quote = '';
+  const stack = [];
+  for (let index = 0; index < css.length; index++) {
+    const character = css[index];
+    if (quote) {
+      if (character === '\\') index++;
+      else if (character === quote) quote = '';
+      continue;
+    }
+    if (character === '/' && css[index + 1] === '*') {
+      const close = css.indexOf('*/', index + 2);
+      index = close < 0 ? css.length : close + 1;
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+      continue;
+    }
+    if (character === '{') {
+      const prelude = css.slice(start, index);
+      if (/^\s*@layer\b/i.test(prelude)) {
+        stack.push(true);
+      } else {
+        output += prelude + '{';
+        stack.push(false);
+      }
+      start = index + 1;
+    } else if (character === '}') {
+      output += css.slice(start, index);
+      if (!stack.pop()) output += '}';
+      start = index + 1;
+    } else if (character === ';') {
+      const statement = css.slice(start, index + 1);
+      if (!/^\s*@layer\b/i.test(statement)) output += statement;
+      start = index + 1;
+    }
+  }
+  output += css.slice(start);
+  return output;
+}
+
 /** Chromium 108 之前的 WebView 不认 dvh；统一按 vh 处理。 */
 export function lowerViewportUnits(css) {
   return css.replace(/(-?\d*\.?\d+)dvh\b/g, '$1vh');
+}
+
+/** Chromium 87 之前的 WebView 不认 inset 简写；展开成四个方向的物理属性。 */
+export function lowerInset(css) {
+  return css.replace(/([;{])inset:([^;}]+)/g, (whole, lead, value) => {
+    const values = splitSpaces(value.trim());
+    if (!values.length || values.length > 4) return whole;
+    const [top, right, bottom, left] = values.length === 1 ? [values[0], values[0], values[0], values[0]]
+      : values.length === 2 ? [values[0], values[1], values[0], values[1]]
+        : values.length === 3 ? [values[0], values[1], values[2], values[1]]
+          : values;
+    return `${lead}top:${top};right:${right};bottom:${bottom};left:${left}`;
+  });
 }
 
 /** 生成运行时补丁脚本，负责维护 :has() 改写后的属性。 */
@@ -142,11 +288,16 @@ export function hasShim(rules) {
   }
   function evaluate() {
     timer = 0;
+    if (document.hidden) { schedule(); return; }
     for (var index = 0; index < rules.length; index++) {
       var rule = rules[index];
       var next = [];
       var nodes;
-      try { nodes = document.querySelectorAll(rule.subject); } catch (error) { nodes = []; }
+      try {
+        // 主体选择器都不存在时直接跳过，旧机型上少跑一轮 querySelectorAll。
+        if (!document.querySelector(rule.subject)) nodes = [];
+        else nodes = document.querySelectorAll(rule.subject);
+      } catch (error) { continue; }
       for (var node = 0; node < nodes.length; node++) {
         var element = nodes[node];
         var inner = rule.inner.charAt(0);

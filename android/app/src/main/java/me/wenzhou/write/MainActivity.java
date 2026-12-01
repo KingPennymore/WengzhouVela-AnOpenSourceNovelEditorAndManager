@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private static final int MIN_WEBVIEW = 88;
     private String webViewVersion = "";
     private int webViewMajor;
+    private int renderCrashes;
     private String pickerId, pickerOperation;
     private JSONObject pickerData;
 
@@ -143,6 +144,22 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageCommitVisible(WebView view, String url) { showPage(); }
             @Override public void onPageFinished(WebView view, String url) { if (PAGE.equals(url)) { pageReady = true; publishEnvironment(); } showPage(); }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // 低内存机型上系统会杀掉 WebView 渲染进程，默认表现是整页空白。文稿已自动保存，这里重建页面继续写。
+                if (isFinishing() || isDestroyed()) return true;
+                renderCrashes++;
+                if (renderCrashes > 1) {
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("编辑器进程被系统回收")
+                        .setMessage("这台设备内存偏紧，文稿已经自动保存，重新打开后可以接着写。")
+                        .setPositiveButton("重新打开", (dialog, which) -> recreate())
+                        .setNegativeButton("退出", (dialog, which) -> finish())
+                        .show();
+                } else {
+                    root.postDelayed(MainActivity.this::recreate, 300);
+                }
+                return true;
+            }
         });
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -157,12 +174,11 @@ public final class MainActivity extends Activity {
         publishEnvironment(); ViewCompat.requestApplyInsets(root);
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
-        if (provider != null) {
-            if (provider.versionName != null) webViewVersion = provider.versionName;
-            try { webViewMajor = Integer.parseInt(webViewVersion.split("\\.")[0]); } catch (NumberFormatException ignored) { }
-        }
+        if (provider != null && provider.versionName != null) webViewVersion = provider.versionName;
+        // 厂商 WebView（例如华为的 11.1.5.315）版本号不是 Chromium 号，只能从 UA 的 Chrome/xx 取真实内核版本。
+        webViewMajor = chromiumMajor(settings.getUserAgentString());
         web.loadUrl(PAGE);
-        if (webViewMajor > 0 && webViewMajor < MIN_WEBVIEW) showWebViewWarning();
+        if (webViewMajor > 0 && webViewMajor < MIN_WEBVIEW && !warningAcknowledged()) showWebViewWarning();
     }
     private static WebResourceResponse blocked() { return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0])); }
     private WebResourceResponse embeddedHtml(Uri uri) {
@@ -233,11 +249,24 @@ public final class MainActivity extends Activity {
         launchDark = "dark".equals(theme) || !"light".equals(theme) && system;
         return veiled(color(saved.getString(launchDark ? "night" : "light", null), launchDark ? DARK : LIGHT), launchDark);
     }
+    /** 从 User-Agent 的 Chrome/xx 取真实 Chromium 内核号；取不到返回 0（不弹提示）。 */
+    private static int chromiumMajor(String userAgent) {
+        if (userAgent == null) return 0;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("Chrome/(\\d+)").matcher(userAgent);
+        if (!match.find()) return 0;
+        try { return Integer.parseInt(match.group(1)); } catch (NumberFormatException ignored) { return 0; }
+    }
+
+    /** 同一个 WebView 版本点过「仍然打开」后不再重复提示。 */
+    private boolean warningAcknowledged() {
+        return webViewVersion.equals(getSharedPreferences("appearance", MODE_PRIVATE).getString("webViewAcknowledged", ""));
+    }
+
     private void showWebViewWarning() {
         new AlertDialog.Builder(this)
             .setTitle("系统 WebView 版本偏低")
-            .setMessage("当前 " + (webViewVersion.isEmpty() ? "未知版本" : webViewVersion) + "。文舟的完整界面需要 Chromium " + MIN_WEBVIEW + " 或更新版本的 Android System WebView，旧内核下可能排版错位或功能缺失。\n\n请先在应用商店更新「Android System WebView」或 Chrome，再重新打开文舟。")
-            .setPositiveButton("仍然打开", (dialog, which) -> { })
+            .setMessage("当前内核 Chromium " + webViewMajor + (webViewVersion.isEmpty() ? "" : "（WebView " + webViewVersion + "）") + "。文舟的完整界面在 Chromium " + MIN_WEBVIEW + " 以上最稳，旧内核下个别面板可能排版错位。\n\n可以先去应用商店更新「Android System WebView」，也可以直接继续使用。")
+            .setPositiveButton("仍然打开", (dialog, which) -> getSharedPreferences("appearance", MODE_PRIVATE).edit().putString("webViewAcknowledged", webViewVersion).apply())
             .setNeutralButton("去更新", (dialog, which) -> openWebViewUpdate())
             .setNegativeButton("退出", (dialog, which) -> finish())
             .show();

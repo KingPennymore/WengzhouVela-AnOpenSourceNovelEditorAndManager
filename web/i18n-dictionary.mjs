@@ -238,6 +238,7 @@ export {dictionary};
 Object.assign(dictionary,{'隐私政策':'Privacy policy','补全与术语':'Completion and terminology','章节与字数':'Chapters and counting','存储与同步':'Storage and sync','备份与关于':'Backup and about','主题':'Theme'});
 
 Object.assign(dictionary,{'＋ 自定义':'+ Custom','格式工具':'Formatting tools','跳转':'Jump','已保存':'Saved','保存失败':'Save failed'});
+Object.assign(dictionary,{'排版':'Layout','字号与行距':'Font size and line spacing','本地快照':'Local snapshots'});
 
 Object.assign(dictionary,{'继续写作':'Continue writing','今日字数':'Written today','开始你的第一篇文稿':'Start your first manuscript','新建文稿，或从设备导入已有文件。':'Create a manuscript or import files from your device.','文件统计':'File statistics','最近文稿':'Recent manuscripts'});
 

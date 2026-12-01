@@ -35,7 +35,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((resolve) => server.listen(port, resolve));
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/local/bin/chromium', args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: '/usr/local/bin/chromium', args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 420, height: 880 }, deviceScaleFactor: 2 });
 const errors = [];
 page.on('console', (message) => {

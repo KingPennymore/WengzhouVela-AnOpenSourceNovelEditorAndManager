@@ -1,31 +1,49 @@
-# 安卓低版本适配（Android 8.0+ / WebView Chromium 88+）
+# 安卓低版本适配（Android 8.0+ / WebView Chromium 80+）
 
-本分支 `feat/android-legacy-webview` 的目标是让文舟在**系统 WebView 停留在旧内核**的低版本安卓手机上也能正常打开和写作，而不是停在开屏、白屏或直接提示版本过低。
+本分支 `feat/android-legacy-webview` 让文舟在**系统 WebView 停留在旧内核**的低版本安卓手机上也能正常打开、显示完整界面并写作。
 
-上游 `0.9.9.9` 的安卓端要求 Chromium 105 及以上（README 与 `MainActivity` 的弹窗阀值）。Android 10 及更早的机型，尤其是国内定制系统，WebView 常年停在 74–104 之间，且无法自行升级，导致主界面无法启动。
+上游 `0.9.9.9` 要求 Chromium 105 及以上。Android 10 及更早的机型，尤其是国内定制系统（华为/荣耀的 WebView 版本号还是 `11.1.5.315` 这种厂商号），内核常年停在 74–104，主界面要么白屏、要么整页无样式。
+
+## 为什么旧机上是「整页没样式」
+
+上游样式表几乎全部写在 CSS 级联层里：
+
+```css
+@layer reset,tokens,app,state;
+@layer reset{ … }  @layer tokens{ … }  @layer app{ … }  @layer state{ … }
+```
+
+`@layer` 是 **Chromium 99** 才有的特性。更旧的内核不认识这个 at-rule，会把**整块连同里面的规则一起丢掉**，于是页面上只剩裸文本和按原始尺寸渲染的黑色 SVG。这是旧机「一片空白/没有排版」的首因，比 `:has()`、`dvh` 这些零散缺口严重得多。
 
 ## 适配后的能力范围
 
 | 系统 WebView | 表现 |
 | --- | --- |
 | Chromium ≥ 105 | 与上游一致，`:has()`、`dvh` 经兼容层后照常工作 |
-| Chromium 88–104 | 完整功能，`:has()` 由运行时补丁维护，`dvh` 按 `vh` 处理 |
-| Chromium < 88 | 启动守卫给出诊断信息与更新指引 |
+| Chromium 88–104 | 完整功能，`:has()` 由运行时补丁维护 |
+| Chromium 80–87 | 完整功能：`:is()`/`:where()`/多参数 `:not()` 已展开，`inset` 已降级为 top/right/bottom/left |
+| Chromium < 80 | 启动守卫给出诊断信息与更新指引 |
 
-安装下限仍是 **Android 8.0 / API 26**：项目大量使用 `java.nio.file`、`java.util.Base64`、`java.time`（约 145 处），这些 API 到 API 26 才可用，继续下探需要重写全部文件读写层，不在本次改动范围内。但实际卡住用户的是 WebView 内核，所以本次把前端运行下限从 105 降到 88。
+安装下限仍是 **Android 8.0 / API 26**：项目大量使用 `java.nio.file`、`java.util.Base64`、`java.time`（约 145 处），继续下探要重写整个文件读写层，不在本次范围内——真正卡住用户的是 WebView 内核，所以优先把前端下限降下来。
 
 ## 改动清单
 
-1. **前端构建目标**：共享前端构建 `scripts/build.mjs` 与 `scripts/build-android.mjs` **未修改**。安卓构建由 `android/app/build.gradle` 的 `prepareEditor` 任务向构建进程注入 `VELA_WEB_TARGET=chrome88`（如已设置环境变量则以环境变量为准），语法降级交给 esbuild。
-2. **构建后处理** `scripts/compat-post.mjs`：在共享前端构建完成后处理 `android/app/src/main/assets/web`，由 `build.gradle` 的 `compatLayer` 任务在 `prepareEditor` 之后调用。之所以不改 `web/index.html`，是因为它是三端共用的入口，改它会影响桌面版。
-   - `dvh` 统一改写为 `vh`，避免整块高度失效；
-   - `:has()` 改写为属性选择器（见下）；
-   - 把运行时补丁、`:has()` 规则表、启动守卫**合并进 `licenses.js`**——`index.html` 在 `app.js` 之前同步加载 `licenses.js`，无需改动入口就能保证补丁先于主模块执行。
-3. **`:has()` 降级** `scripts/css-compat.mjs`：逐字符扫描 CSS（处理字符串、注释、at-rule、嵌套的 `:not(:has())`），把 `:has(inner)` 改写成 `[data-vela-has~="hN"]`，同时返回 `{id, key, subject, inner}` 规则表。共 24 条规则（`style.css` 22 + `editor.css` 2）。运行时用 `MutationObserver`（120ms 去抖）维护属性，用 `el.querySelector(':scope ' + inner)` 判定。因为 CSS 已被改写，新内核同样依赖该 shim。
-4. **运行时补丁** `web/compat/polyfills.js`：补齐 `structuredClone`、`Object.hasOwn`、`Array.prototype.at`、`findLast`、`String.prototype.replaceAll`、`crypto.randomUUID`、`AbortSignal.timeout`、`Element.replaceChildren`、`Intl.Segmenter`、`queueMicrotask` 等。现代内核上补丁先自检，已有实现时不覆盖。
-5. **启动守卫** `web/compat/boot-guard.js`：15 秒未进入 `velaReady`、或主模块加载/语法报错时，显示诊断面板（应用版本、WebView 版本、Chromium 内核、缺失能力），支持一键复制与重新加载；正常启动后自动退出。
-6. **原生入口** `MainActivity`：阈值 105 → 88；把 WebView 版本与主版本号写进 `readEnvironment()`（前端诊断面板用）；低于阈值时弹窗提供「仍然打开 / 去更新 / 退出」（不再阻断启动）；Android 10 起 `setForceDark(FORCE_DARK_OFF)` 避免旧机型强制深色导致配色错乱；开启 `setDatabaseEnabled`。
-7. **清单** `AndroidManifest.xml`：开启 `android:largeHeap="true"`，旧机型堆内存偏小，编辑器与预览同开时容易 OOM。
+1. **前端构建目标**：共享构建 `scripts/build.mjs`、`scripts/build-android.mjs` **未修改**。`android/app/build.gradle` 的 `prepareEditor` 向构建进程注入 `VELA_WEB_TARGET=chrome88`（已设置环境变量则以环境变量为准），语法降级交给 esbuild。
+2. **构建后处理** `scripts/compat-post.mjs`：在共享前端构建完成后处理 `android/app/src/main/assets/web`，由 Gradle 的 `compatLayer` 任务在 `prepareEditor` 之后执行。不改 `web/index.html`（三端共用，改它会波及桌面版），改为把运行时脚本并入 `licenses.js`——`index.html` 本来就先于 `app.js` 同步加载它。
+3. **`@layer` 拆平** `unwrapLayers()`：按源码顺序去掉层包装（层顺序与源码顺序一致，优先级不变），保证 Chromium < 99 也能拿到完整样式。实测拆层前后在现代内核上像素级 0 差异。
+4. **选择器降级**：`:is()`/`:where()` 展开成等价选择器（参数 > 24 个时保留原样，避免选择器爆炸）；多参数 `:not(a,b)` 改写为 `:not(a):not(b)`；`:has()` 改写为 `[data-vela-has~="hN"]`（25 条规则，由 MutationObserver 维护属性，120ms 去抖，主体选择器不存在时直接跳过）。
+5. **单位与简写降级**：`dvh` → `vh`；`inset:` 展开为 `top/right/bottom/left`（Chromium 87 以下不认 `inset`）。
+6. **运行时补丁** `web/compat/polyfills.js`：补齐 `structuredClone`、`Object.hasOwn`、`Array.prototype.at`、`findLast`、`String.prototype.replaceAll`、`crypto.randomUUID`、`AbortSignal.timeout`、`Element.replaceChildren`、`Intl.Segmenter`、`queueMicrotask` 等。
+7. **启动守卫** `web/compat/boot-guard.js`：15 秒未进入 `velaReady`、或主模块加载/语法报错时显示诊断面板（应用版本、WebView 版本、Chromium 内核、缺失能力），可一键复制。
+8. **原生入口** `MainActivity`：阈值 105 → 88；内核版本从 UA 的 `Chrome/xx` 读取（厂商版本号如华为 `11.1.5.315` 不是 Chromium 号，拿它比较会误报）；取不到就不提示；同一 WebView 版本点过「仍然打开」后不再重复弹；Android 10 起 `setForceDark(FORCE_DARK_OFF)`；开启 `setDatabaseEnabled`。
+9. **清单**：`android:largeHeap="true"`，旧机型堆内存小，编辑器与预览同开容易 OOM。
+
+## 本分支额外新增（面向手机写作）
+
+- **本地快照**：编辑中的文稿每 2 分钟（内容有变化且距上次 ≥20 分钟）留一份副本，放在应用私有 `localStorage`，保留 7 天、最多 40 份；设置 →「备份与关于」→「本地快照」可挑一份恢复成新文稿，不覆盖当前内容。
+- **字号与行距快捷**：底部快捷栏新增 `Aa 排版`，直接调字号（10–40 px）与行距（1.4–2.2），写到当前作品的 `.vela`，不用进设置翻两层。
+- **渲染进程自愈**：低内存机型上 WebView 进程被杀后自动重建页面；连续两次失败才提示。
+- **低端机效果降级**：Chromium < 95 自动关闭 `backdrop-filter` 毛玻璃，减少旧 GPU 掉帧。
 
 ## 构建
 
@@ -33,23 +51,37 @@
 npm ci
 export ANDROID_HOME=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk17
-VELA_BUILD_FLAVOR=lite node scripts/build-android.mjs            # 调试签名（默认 chrome88 兼容目标）
-VELA_BUILD_FLAVOR=lite node scripts/build-android.mjs --release  # 未签名发布包，需再用自己的证书签名
+VELA_BUILD_FLAVOR=lite node scripts/build-android.mjs            # 调试签名（默认 chrome88）
+VELA_BUILD_FLAVOR=lite node scripts/build-android.mjs --release  # 未签名发布包，需自行签名
 ```
 
-需要的 SDK：`platforms;android-36`、`build-tools;36.0.0`，JDK 17。
-直接从 Gradle 构建也行（`./gradlew assembleRelease`），`prepareEditor` / `compatLayer` 会自动串起来；仅修改了 `web/` 时 Gradle 也能感知并重跑。
+需要 `platforms;android-36`、`build-tools;36.0.0`、JDK 17。直接 `./gradlew assembleRelease` 也可以，`prepareEditor` / `compatLayer` 会自动串联。
+
+签名（自建证书）：
+
+```bash
+keytool -genkeypair -keystore vela.jks -alias vela -keyalg RSA -keysize 2048 -validity 10000 -storepass *** -dname "CN=Vela"
+zipalign -p -f 4 app-release-unsigned.apk aligned.apk
+apksigner sign --ks vela.jks --ks-pass pass:*** --out Vela.apk aligned.apk
+```
 
 ## 验证
 
-- `node tests/compat-smoke.mjs android/app/src/main/assets/web --legacy`：在 Chromium 里主动删除 `structuredClone` / `Object.hasOwn` / `replaceAll` / `randomUUID` / `replaceChildren` / `Array.at` / `findLast` / `queueMicrotask` / `AbortSignal.timeout` 后再启动，应进入编辑器、打开第一篇文稿且 `.cm-editor` 挂载成功，`:has()` fixture 应正确打上 `data-vela-has`。
-- 不带 `--legacy` 时用普通环境做对照，两份截图可对比样式改写后的视觉差异（本次实测编辑器态与预览态均无像素差异）。
-- 单元测试：`npm test`（538 通过，1 skip）。
+- `node tests/compat-smoke.mjs android/app/src/main/assets/web --legacy`：删除 `structuredClone`/`Object.hasOwn`/`replaceAll`/`randomUUID`/`replaceChildren`/`Array.at`/`findLast`/`queueMicrotask`/`AbortSignal.timeout` 后启动，应进入编辑器、打开第一篇文稿、`.cm-editor` 挂载成功，`:has()` fixture 命中 `h14`/`h16`/`h13`。
+- 不带 `--legacy` 做对照；降级前后（编辑态、预览态）截图均为像素级 0 差异。
+- `npm test`：538 通过、1 skip。
+- 真机（Android 10 荣耀）实测：`0.9.9.9-android.1-compat` 修复 `@layer` 后界面完整可用。
+
+## 版本
+
+- `0.9.9.9-android.1-compat`：WebView 下限降到 88，兼容层首次落地。
+- `0.9.9.9-android.2-compat`：修 `@layer` 整页丢样式；补 `:is()`/`:where()`/`:not()`/`inset` 降级；内核版本改从 UA 读取，修正厂商版本号误报；`versionCode` 仍为 `1090909`（同一上游发布，便于覆盖安装）。
+- `0.9.9.9-android.4-compat`：新增本地快照、字号/行距快捷面板；本地快照入口在设置「备份与关于」。
+- `0.9.9.9-android.3-compat`：WebView 渲染进程被系统回收时自动重建页面（连挂两次给出提示），Chromium < 95 自动关闭毛玻璃等昂贵效果；新增 GitHub Actions 工作流（`.github/workflows/android-apk.yml`）自动出包。
 
 ## 已知限制
 
-- 调试签名 APK 与官方发布包签名不同，覆盖安装会失败，需要先卸载官方版（数据会丢失，请先导出备份）。
-- 本分支的发布包使用自建证书签名，与上游正式版一样不能与官方包共存覆盖。
-- `color-mix()` 在 Chromium 111 以下不生效，只影响 3 处半透明装饰底色。
-- 未在真机复验旧内核的软键盘与选区菜单行为，只做了 API 缺失模拟与样式改写对照。
-- WebView 低于 88 的设备只能看到诊断面板；如需再下探到 70 左右，需要把 CodeMirror 换成 textarea 降级编辑器，那是另一个量级的改造。
+- 自建证书签名与官方包不同，覆盖官方版前需先卸载（文稿数据会丢，先导出备份）；本分支各版本之间可直接覆盖升级。
+- `flex gap` 需要 Chromium 84，低于 84 的排版间距会退化。
+- `color-mix()` 需要 Chromium 111，仅影响 3 处半透明装饰底色。
+- 未在真机复验旧内核的软键盘与选区菜单行为。

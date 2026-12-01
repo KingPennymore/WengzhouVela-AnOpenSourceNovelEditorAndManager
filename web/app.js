@@ -47,6 +47,7 @@ import Writer from '../vendor/acode-writer/src/core.js';
 import {indentedLineWrapping} from '../vendor/acode/src/cm/indentedLineWrapping.ts';
 import {scrollPastEndCustom} from '../vendor/acode/src/cm/scrollPastEnd.ts';
 import {newDocument,chapterPosition,normalizeText,fileName,fileKind,documentKind,repoPath,MAX_TEXT_BYTES} from './model.mjs';
+import {readSnapshots,addSnapshot,shouldSnapshot,snapshotTitle} from './local-snapshots.mjs';
 import {GitHub} from './github.mjs';
 import {native,transport,readWorkspace,saveWorkspace,saveWorkspaceAsync,exportText,exportBinary,readEnvironment} from './platform.mjs';
 import {shortcuts,matchesKey} from './shortcuts.mjs';
@@ -758,7 +759,7 @@ function sourceRenderExtensions(doc){
 }
 function editorAppearanceExtensions(doc){
  const editor=projectConfig(workspace,doc)?.config?.editor;
- return [EditorView.theme({'.cm-content':{lineHeight:String(editor?.lineHeight||1.8),maxWidth:(editor?.maxWidth||1000)+'px',margin:'0 auto'}}),
+ return [EditorView.theme({'.cm-content':{lineHeight:`var(--editor-line-height, ${editor?.lineHeight||1.8})`,maxWidth:(editor?.maxWidth||1000)+'px',margin:'0 auto'}}),
   EditorView.editorAttributes.of({style:`--editor-margin-left:${editor?.marginLeft??12}px;--editor-margin-right:${editor?.marginRight??12}px;${editor?.fontFamily?'--editor-document-font:'+fontFamilyCss(editor.fontFamily)+';':''}`})];
 }
 function makeState(doc){
@@ -913,7 +914,7 @@ function switchDocument(id){
   const kept=editorStates.get(id),reused=!!kept&&kept.doc.toString()===doc.text;if(view)view.setState(reused?kept:makeState(doc));else view=new EditorView({state:reused?kept:makeState(doc),parent:$('#editor')});if(!reused)restorePosition(doc);else restoreScroll(id);
   if(reused){const rendering=isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))?[]:sourceRenderExtensions(doc);const effects=[editorAppearance.reconfigure(editorAppearanceExtensions(doc)),sourceRendering.reconfigure(rendering)];if(rendering.length)effects.push(lineNumberSlot.reconfigure(lineNumberExtensions(doc)));view.dispatch({effects});refreshFileType(doc);}
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))&&sourceRendering.get(view.state)?.length)view.dispatch({effects:sourceRendering.reconfigure([])});
-  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);$('#current-name').textContent=doc.name;
+  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);applyEditorLineHeight(doc);$('#current-name').textContent=doc.name;
   updateEditorVisibility();if(alreadyOpen)renderDocumentSelection();else renderDocuments();updateStats();if(isPreview)renderPreview();scheduleWorkspaceSave();if(pageName!=='write'||document.body.dataset.page!=='write')showView('write');else sidebars.update();plugins?.emit('switch-file',plugins.activeFile);
 }
 function closeDocument(id){
@@ -1864,6 +1865,49 @@ function setFontSize(value,persist=true){
   view?.requestMeasure();
   if(isPreview&&current()&&documentKind(current())==='HTML')renderPreview();
 }
+function applyEditorLineHeight(doc){
+  const height=projectConfig(workspace,doc)?.config?.editor?.lineHeight||1.8;
+  document.documentElement.style.setProperty('--editor-line-height',String(height));
+}
+function setEditorLineHeight(value){
+  const height=Math.max(1.2,Math.min(2.8,Math.round(Number(value)*10)/10));
+  document.documentElement.style.setProperty('--editor-line-height',String(height));
+  if(current())writeWorkPreference('editor','lineHeight',height);
+  view?.requestMeasure();
+}
+let snapshotTimer=0;
+function takeSnapshot(force=false){
+  if(!workspace||!current()||!view)return;
+  const doc=current();if(documentKind(doc)==='PDF')return;
+  let text='';try{text=view.state.doc.toString();}catch(error){return;}
+  if(!text)return;
+  const list=readSnapshots();
+  if(!force&&!shouldSnapshot(list,{id:doc.id,text}))return;
+  addSnapshot(list,{id:doc.id,name:doc.name,text});
+}
+function showSnapshots(){
+  const list=readSnapshots().slice().sort((a,b)=>b.at-a.at);
+  if(!list.length){openModal(t('本地快照'),`<p class="blank">${t('还没有快照。编辑一会儿后会自动留一份。')}</p>`,null,{noSubmit:true});return;}
+  const options=list.map((item,index)=>`<option value="${index}">${esc(snapshotTitle(item))}</option>`).join('');
+  openModal(t('本地快照'),`<label>${t('选择要恢复的快照')}<select id="snapshot-pick" size="8">${options}</select></label><p class="blank">${t('恢复会新建一个文稿，不会覆盖当前内容；最多保留 7 天。')}</p>`,()=>{
+    const item=list[Number($('#snapshot-pick').value)];if(!item)return false;
+    const at=new Date(item.at),pad=value=>String(value).padStart(2,'0');
+    const stamp=`${at.getFullYear()}-${pad(at.getMonth()+1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+    addDocument(newDocument(item.name.replace(/(\.[^.]+)$/,'')+' '+say('快照','snapshot')+' '+stamp+'.md',item.text));
+    toast(t('已恢复为新文稿'));return true;
+  });
+}
+function showAppearance(){
+  const height=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-line-height'))||1.8;
+  openModal(t('字号与行距'),`<div class="ui-setting-row"><strong>${t('文字字号')}</strong><span class="ui-stepper"><button type="button" id="quick-size-down" aria-label="${t('减小字号')}">−</button><input id="quick-size-value" type="number" value="${textFontSize}" min="10" max="40" readonly aria-label="${t('文字字号')}"><button type="button" id="quick-size-up" aria-label="${t('增大字号')}">＋</button></span></div><label>${t('行距')}<select id="quick-line-height">${[1.4,1.6,1.8,2,2.2].map(value=>`<option value="${value}" ${Math.abs(value-height)<0.05?'selected':''}>${value}</option>`).join('')}</select></label><p class="blank">${t('字号和行距只影响当前作品的排版。')}</p>`,null,{noSubmit:true});
+  const field=$('#quick-size-value');
+  const step=delta=>{setFontSize(textFontSize+delta);field.value=textFontSize;};
+  $('#quick-size-down').onclick=()=>step(-1);
+  $('#quick-size-up').onclick=()=>step(1);
+  $('#quick-line-height').onchange=event=>{setEditorLineHeight(event.target.value);save();};
+}
+setInterval(()=>takeSnapshot(),120000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)takeSnapshot();});
 if(!native||['android','windows'].includes(environment?.platform))bindTextZoom($('.paper'),()=>textFontSize,setFontSize,()=>{save();toast(say(`文字字号 ${textFontSize} px`,`Font size ${textFontSize} px`));});
 window.wenzhouNativeScale=factor=>{
   if(planningPreview())return;
@@ -1911,6 +1955,7 @@ $('#quick-chapter-bottom').onclick=()=>jump(chapterPosition(view.state.doc.toStr
 // Keep the editor selection and mobile keyboard when operating the quick tools.
 document.querySelectorAll('.quickbar button').forEach(b=>b.addEventListener('mousedown',e=>e.preventDefault()));
 $('#quick-git').onclick=()=>repositoryView.gitDocument();
+$('#quick-appearance').onclick=()=>showAppearance();
 let settingsOpening=0;
 async function showSettings(group){
   const request=++settingsOpening;
@@ -1987,6 +2032,7 @@ async function showSettings(group){
         });
         bind('backup-all',()=>exportText('Vela-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(workspace,null,2)).catch(fail));
         bind('restore-backup',()=>pickBackupFile().then(bytes=>{if(bytes)previewBackupRestore(bytes);}).catch(fail));
+        bind('snapshots',()=>showSnapshots());
         bind('show-licenses',()=>{
           const licenses=window.WENZHOU_LICENSES||[];
           openModal(t('开源许可'),`<label>${t('组件')}<select id="license-component">${licenses.map((item,i)=>`<option value="${i}">${esc(item.name)}</option>`).join('')}</select></label><textarea id="license-text" rows="15" readonly aria-label="${t('许可全文')}" style="font-family:monospace;font-size:var(--text-xs)"></textarea>`,null,{noSubmit:true});
