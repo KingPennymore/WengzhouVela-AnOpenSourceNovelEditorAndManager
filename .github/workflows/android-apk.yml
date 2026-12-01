@@ -24,9 +24,11 @@ jobs:
       - name: Install SDK packages
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" --install "platforms;android-36" "build-tools;36.0.0"
+          echo "sdk.dir=$SDK" > local.properties
 
       - name: Install dependencies
         run: npm ci
