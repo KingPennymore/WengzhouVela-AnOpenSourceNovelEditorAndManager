@@ -264,8 +264,9 @@ export async function showNutstoreSync(host){
           const result=await connectNutstore(email,password);
           status.configured=true;status.email=result.email||email;
           writeState({...readState(),email:status.email,configured:true});
-          host.toast(say('坚果云已连接。','Nutstore connected.'));
+          host.toast(say('坚果云已连接，正在首次同步…','Nutstore connected. Starting the first sync…'));
           paint();
+          root()?.querySelector('#cloud-sync')?.click();
         }catch(cause){error(cause.message);button.disabled=false;button.textContent=say('连接坚果云','Connect');}
       };
       return;
