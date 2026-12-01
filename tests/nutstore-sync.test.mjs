@@ -84,3 +84,19 @@ test('deleting an unchanged local document creates a remote tombstone',async()=>
   const manifest=JSON.parse(new TextDecoder().decode(files.get('vela-sync/manifest.json').bytes));
   assert.equal(manifest.documents.c.deleted,true);
 });
+
+test('a changed remote document is downloaded once and not uploaded back with a stale etag',async()=>{
+  const manifest=JSON.parse(new TextDecoder().decode(files.get('vela-sync/manifest.json').bytes));
+  const remoteText='手机后来改的 B',remoteHash=await hash(remoteText),docPath='vela-sync/docs/b.json';
+  const etag=put(docPath,new TextEncoder().encode(JSON.stringify({format:'vela-sync-doc',version:1,id:'b',name:'b.txt',path:'b.txt',text:remoteText,updatedAt:5,kind:'TXT'})));
+  manifest.documents.b.hash=remoteHash;manifest.documents.b.etag=etag;manifest.updatedAt=new Date().toISOString();
+  put('vela-sync/manifest.json',new TextEncoder().encode(JSON.stringify(manifest)));
+  // The computer deleted b locally, while the phone changed it remotely. The remote copy wins,
+  // but it must not be queued for a second upload using the manifest's now-stale ETag.
+  workspace={...workspace,documents:workspace.documents.filter(item=>item.id!=='b')};
+  const result=await syncWorkspace({get workspace(){return workspace;},save:()=>true});
+  workspace=result.workspace;
+  assert.equal(result.downloaded,1);
+  assert.equal(result.uploaded,0);
+  assert.equal(workspace.documents.find(item=>item.id==='b')?.text,remoteText);
+});

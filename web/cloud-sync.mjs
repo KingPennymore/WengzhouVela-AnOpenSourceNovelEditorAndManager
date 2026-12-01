@@ -141,7 +141,7 @@ export async function syncWorkspace(host){
   if(remote.manifest?.workspaceId&&remote.manifest.workspaceId!==localWorkspaceId){workspaceId=remote.manifest.workspaceId;joined=initial.baseManifest?.workspaceId!==remote.manifest.workspaceId;}
   const baseDocs=base?.documents||{},remoteDocs=remote.manifest?.documents||{};
   const byId=new Map(next.documents.map(doc=>[doc.id,doc])),paths=new Set(next.documents.map(documentPath));
-  const hashes=new Map(),uploads=new Map(),etags=new Map(),tombstones=new Set(),changed=new Set(),removed=new Set();
+  const hashes=new Map(),uploads=new Map(),etags=new Map(),tombstones=new Set(),changed=new Set(),removed=new Set(),adopted=new Set();
   let downloaded=0,conflicts=0,deleted=0,resurrected=0,skipped=0;
   for(const doc of next.documents){
     if(typeof doc.text!=='string'||doc.binary||doc.pluginView||!safeId(doc.id)){skipped++;continue;}
@@ -167,7 +167,7 @@ export async function syncWorkspace(host){
       if(old&&old.hash===entry.hash)continue;
       const loaded=await readDoc(id,entry);
       const added=addRemote(next,loaded.doc,entry,paths);
-      byId.set(added.id,added);hashes.set(added.id,entry.hash);etags.set(added.id,loaded.etag);changed.add(added.id);downloaded++;
+      byId.set(added.id,added);hashes.set(added.id,entry.hash);etags.set(added.id,loaded.etag);changed.add(added.id);adopted.add(added.id);downloaded++;
       continue;
     }
     if(!remoteChanged){
@@ -179,7 +179,7 @@ export async function syncWorkspace(host){
       next.documents.push(copy);byId.set(copy.id,copy);paths.add(documentPath(copy));uploads.set(copy.id,copy);hashes.set(copy.id,await hashDoc(copy));changed.add(copy.id);conflicts++;
     }
     const loaded=await readDoc(id,entry);
-    applyRemote(local,loaded.doc,next);hashes.set(id,entry.hash);etags.set(id,loaded.etag);changed.add(id);downloaded++;
+    applyRemote(local,loaded.doc,next);hashes.set(id,entry.hash);etags.set(id,loaded.etag);changed.add(id);adopted.add(id);downloaded++;
   }
   // Local deletion of an unchanged remote document becomes a tombstone. A changed remote wins.
   for(const [id,old] of Object.entries(baseDocs)){
@@ -188,11 +188,12 @@ export async function syncWorkspace(host){
     if(!entry||entry.deleted){tombstones.add(id);continue;}
     if(entry.hash===old.hash){tombstones.add(id);if(!removed.has(id))deleted++;continue;}
     const loaded=await readDoc(id,entry);
-    const added=addRemote(next,loaded.doc,entry,paths);byId.set(added.id,added);hashes.set(added.id,entry.hash);etags.set(added.id,loaded.etag);changed.add(added.id);downloaded++;conflicts++;
+    const added=addRemote(next,loaded.doc,entry,paths);byId.set(added.id,added);hashes.set(added.id,entry.hash);etags.set(added.id,loaded.etag);changed.add(added.id);adopted.add(added.id);downloaded++;conflicts++;
   }
   // New local documents are uploaded; changed local documents are uploaded unless already queued.
   for(const doc of next.documents){
     if(typeof doc.text!=='string'||doc.binary||doc.pluginView||!safeId(doc.id))continue;
+    if(adopted.has(doc.id))continue;
     if(!hashes.has(doc.id))hashes.set(doc.id,await hashDoc(doc));
     const entry=remoteDocs[doc.id];
     if(!entry||entry.deleted||baseDocs[doc.id]&&baseDocs[doc.id].hash!==hashes.get(doc.id))uploads.set(doc.id,doc);
