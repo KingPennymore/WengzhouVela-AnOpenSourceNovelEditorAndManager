@@ -274,3 +274,9 @@ Object.assign(dictionary,{
 });
 
 Object.assign(dictionary,{'AI 输出达到长度上限，请减少所选章节或更换非思考模型后重试。':'AI output reached its limit. Select fewer chapters or switch to a non-thinking model and retry.'});
+
+Object.assign(dictionary,{
+  '长文暂停语法着色':'Pause syntax colors in long documents',
+  '超过 6 万字的 Markdown 文稿不着色，输入更跟手；预览、导出与格式不受影响。':'Markdown documents over 60k characters skip syntax colors so typing stays responsive; preview, export and formats are unchanged.',
+  '长文模式：已暂停 Markdown 语法着色，输入更跟手；可在设置中恢复。':'Long-document mode: Markdown syntax colors are paused for smoother typing. You can restore them in Settings.'
+});

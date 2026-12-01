@@ -24,15 +24,24 @@ export function mountStatusLine(bar,{toast}){
   function fit(){
     frame=0;
     if(!narrow()){bar.style.removeProperty('font-size');stop();lastKey='';return;}
-    const title=chapter.textContent,key=bar.textContent+'|'+bar.clientWidth;
+    // Only the chapter title drives the fit. The counts change with every keystroke; including them in the key
+    // made every stats update measure (and re-lay out) the whole bar.
+    const title=chapter.textContent,key=title+'|'+bar.clientWidth;
     if(key===lastKey)return;
     lastKey=key;
-    for(const size of SIZES){bar.style.fontSize=size+'px';if(overflow()<=1)break;}
+    // One measurement per size step: 12 px, then a single scaled size (11 or 10) when it still overflows.
+    bar.style.fontSize=SIZES[0]+'px';
+    if(overflow()>1){
+      const width=chapter.clientWidth,full=chapter.scrollWidth;
+      const size=Math.max(SIZES.at(-1),Math.min(SIZES[0]-1,Math.floor(SIZES[0]*width/full)));
+      bar.style.fontSize=size+'px';
+    }
     if(title!==lastTitle){lastTitle=title;stop();if(overflow()>1&&!reducedMotion())scrollOnce();}
   }
   const update=()=>{if(!frame)frame=requestAnimationFrame(fit);};
-  // updateStats rewrites the spans on every edit; the observers cover every caller and every resize.
-  new MutationObserver(update).observe(bar,{subtree:true,childList:true,characterData:true});
+  // updateStats rewrites the chapter title only when it changes; observing just that node keeps count updates from
+  // scheduling a measurement, while the bar observer still covers direct callers and every resize.
+  new MutationObserver(update).observe(chapter,{subtree:true,childList:true,characterData:true});
   new ResizeObserver(update).observe(bar);
   chapter.addEventListener('click',()=>{
     if(!narrow()||overflow()<=1)return;

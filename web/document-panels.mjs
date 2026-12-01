@@ -48,11 +48,24 @@ export function reconcilePanel(root,html){
   reconcile(root,[...template.content.children]);
 }
 
-// Cache only the last text per document; edited text invalidates it immediately.
+// Cache only the last count per document. `peek` never touches `doc.text`: open documents expose it through a
+// getter that materialises the whole CodeMirror document, so reading it just to print a list row is expensive.
+// Real counts refresh on `doc.revision`, or on an in-place text swap for documents without revisions.
 export function textInfoCache(count){
   const entries=new WeakMap();
-  return doc=>{let entry=entries.get(doc);if(!entry||entry.text!==doc.text){entry={text:doc.text};entries.set(doc,entry);}return {
-    count:()=>entry.count??(entry.count=count(entry.text)),
-    includes:query=>(entry.lower??=entry.text.toLowerCase()).includes(query)
-  };};
+  const fresh=(doc,entry)=>{
+    if(entry.revision!==doc.revision||(entry.text!==undefined&&entry.text!==doc.text)){
+      entry.revision=doc.revision;entry.count=undefined;entry.text=undefined;entry.lower=undefined;
+    }
+    return entry;
+  };
+  return doc=>{
+    let entry=entries.get(doc);
+    if(!entry){entry={revision:doc.revision,count:undefined,text:undefined};entries.set(doc,entry);}
+    return {
+      peek:()=>entry.count??null,
+      count:()=>{fresh(doc,entry);return entry.count??(entry.count=count(entry.text??(entry.text=doc.text)));},
+      includes:query=>{fresh(doc,entry);return(entry.lower??=(entry.text??(entry.text=doc.text)).toLowerCase()).includes(query);}
+    };
+  };
 }

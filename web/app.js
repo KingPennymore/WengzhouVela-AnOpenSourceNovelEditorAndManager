@@ -103,6 +103,11 @@ import {highlightCode,highlightMarkdown} from './code-preview.mjs';
 import {escapeHtml as esc,textBytes,MB,formatBytes} from './text-utils.mjs';
 
 const $=s=>document.querySelector(s);
+// Android WebViews keep fewer whole-document editor states alive; each one pins its text and undo history.
+const editorStateLimit=()=>!native&&environment?.platform==='android'?4:8;
+// Writing text into an unchanged node still replaces its child and wakes MutationObservers (the status line measures
+// on every one of them), so every high-frequency label goes through this guard.
+const setText=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value;};
 
 for(const [id,name] of Object.entries({'theme':'theme','settings':'settings','mobile-library':'files','search-icon':'search','github-icon':'github','search-editor':'search','focus-toggle':'focus','outline-toggle':'outline','export-doc':'export','add-glossary':'glossary'})) $('#'+id).innerHTML=icon(name);
 const fileToolLabels={'refresh-folder':'刷新','new-folder':'新建','workspace-root':'根目录','paste-file':'粘贴','open-trash':'回收站'};
@@ -318,19 +323,30 @@ const syncWorkflow = new SyncWorkflow({
   changed: () => {projects.changed('sync');renderSyncStatus();},
 });
 const syncBusy = () => syncWorkflow.active || syncActivity.busy;
+let syncStatusKey='',syncStatusDoc=null,syncStatusDocs=null;
 function renderSyncStatus(){
-  const doc=workspace?.documents.find(d=>d.id===workspace.activeId),root=$('#sync-state');
-  if(!root)return;
-  const label=doc?.remote?syncActivity.label(doc.id,!syncTextEqual(documentPath(doc),doc.remote.lastSyncedText,doc.text),doc.remote):t('未关联远端');
-  root.hidden=!doc?.remote&&!syncActivity.items.has(doc?.id);
+  const root=$('#sync-state');if(!root)return;
+  if(!syncStatusDoc||syncStatusDocs!==workspace?.documents||syncStatusDoc.id!==workspace?.activeId){
+    syncStatusDocs=workspace?.documents||null;
+    syncStatusDoc=workspace?.documents.find(d=>d.id===workspace.activeId)||null;
+  }
+  const doc=syncStatusDoc,dirty=!!session?.dirty;
+  // While there are unsaved keystrokes the answer is known; comparing the full text would materialise the document.
+  const label=doc?.remote?syncActivity.label(doc.id,dirty||!syncTextEqual(documentPath(doc),doc.remote.lastSyncedText,doc.text),doc.remote):t('未关联远端');
+  const hidden=!doc?.remote&&!syncActivity.items.has(doc?.id);
+  const title=[label,syncTarget(doc?.remote),doc?.remote?.syncedAt?say(`上次同步：${new Date(doc.remote.syncedAt).toLocaleString()}`,`Last synced: ${new Date(doc.remote.syncedAt).toLocaleString()}`):'',t('远端是否有新修改，需要刷新或拉取后确认。')].join('\n');
+  const state=syncActivity.items.get(doc?.id)?.state||'idle';
+  const key=(hidden?'1':'0')+'\u0000'+label+'\u0000'+title+'\u0000'+state;
+  if(key===syncStatusKey)return;syncStatusKey=key;
+  root.hidden=hidden;
   root.textContent=label;
-  root.title=[label,syncTarget(doc?.remote),doc?.remote?.syncedAt?say(`上次同步：${new Date(doc.remote.syncedAt).toLocaleString()}`,`Last synced: ${new Date(doc.remote.syncedAt).toLocaleString()}`):'',t('远端是否有新修改，需要刷新或拉取后确认。')].join('\n');
-  root.dataset.state=syncActivity.items.get(doc?.id)?.state||'idle';
+  root.title=title;
+  root.dataset.state=state;
 }
 
 function activeUndoDepth(){return isPreview&&documentKind(current())==='MAP'?$('#preview').mapHistoryDepth?.().undo||0:view?undoDepth(view.state):0;}
 function activeRedoDepth(){return isPreview&&documentKind(current())==='MAP'?$('#preview').mapHistoryDepth?.().redo||0:view?redoDepth(view.state):0;}
-function status(message,changed=false){$('#save-state').textContent=t(message);$('#save-state').classList.toggle('dirty',changed);renderSyncStatus();}
+function status(message,changed=false){const node=$('#save-state');setText(node,t(message));if(node.classList.contains('dirty')!==changed)node.classList.toggle('dirty',changed);renderSyncStatus();}
 function save(show = false) {
   return session.save(show);
 }
@@ -363,7 +379,11 @@ function ensureIndex(){
   }
   return index;
 }
+// The chapter list is expensive to build (up to 200 rows) and is invisible on phones while writing. Rebuild it only
+// when its panel is open; opening the panel clears the revision so the next stats pass fills it.
+const outlineVisible=()=>document.body.classList.contains('show-outline')&&!document.body.classList.contains('focus');
 function renderOutline(section){
+  if(!outlineVisible()){outlineRevision='';return;}
   const idx=ensureIndex(),query=$('#chapter-search').value.trim().toLowerCase();
   const revision=JSON.stringify([current().id,query,idx.chapterCount,idx.total,idx.lineCount]);
   if(revision!==outlineRevision){
@@ -386,37 +406,40 @@ function renderTabDirty(){
 }
 const planningPreview=()=>!home&&pageName==='write'&&isPreview&&['OUTLINE','MAP'].includes(documentKind(current()));
 function updateStats(){
+  if(view?.composing)return;
   renderSyncStatus();
-  if(!current()||!view){$('#chapter-count').textContent='';$('#word-count').textContent='';$('#current-chapter').textContent='';$('#cursor-position').textContent='';$('#selection-count').textContent='';return;}
-  if(isPreview&&documentKind(current())==='CSV'){
-    $('#chapter-count').textContent='';
-    $('#current-chapter').textContent=t('表格');
-    $('#word-count').textContent='';
-    $('#cursor-position').textContent='';
-    $('#selection-count').textContent='';
+  const doc=current();
+  const chapterCountNode=$('#chapter-count'),wordNode=$('#word-count'),chapterNode=$('#current-chapter'),cursorNode=$('#cursor-position'),selectionNode=$('#selection-count');
+  if(!doc||!view){setText(chapterCountNode,'');setText(wordNode,'');setText(chapterNode,'');setText(cursorNode,'');setText(selectionNode,'');return;}
+  if(isPreview&&documentKind(doc)==='CSV'){
+    setText(chapterCountNode,'');
+    setText(chapterNode,t('表格'));
+    setText(wordNode,'');
+    setText(cursorNode,'');
+    setText(selectionNode,'');
     $('#quick-undo').disabled=activeUndoDepth()===0;
     $('#quick-redo').disabled=activeRedoDepth()===0;
     return;
   }
   if(planningPreview()){
-    $('#chapter-count').textContent='';
-    $('#current-chapter').textContent=t(documentKind(current())==='MAP'?'点绘地图':'剧情与关系');
-    $('#word-count').textContent=$('#preview').planningSummary?.()||'';
-    $('#cursor-position').textContent='';
-    $('#selection-count').textContent='';
+    setText(chapterCountNode,'');
+    setText(chapterNode,t(documentKind(doc)==='MAP'?'点绘地图':'剧情与关系'));
+    setText(wordNode,$('#preview').planningSummary?.()||'');
+    setText(cursorNode,'');
+    setText(selectionNode,'');
     $('#outline-list').replaceChildren();
     $('#quick-undo').disabled=activeUndoDepth()===0;
     $('#quick-redo').disabled=activeRedoDepth()===0;
     return;
   }
-  if(isComponentDocument(current())&&isPreview){
+  if(isComponentDocument(doc)&&isPreview){
     try{
-      const text=componentText(current().text,current().name);
-      $('#word-count').textContent=say(`全文 ${Writer.countText(text).toLocaleString()} 字`,`Total ${Writer.countText(text).toLocaleString()} characters`);
-      $('#current-chapter').textContent=t('富文本');
-      $('#cursor-position').textContent='';
-      $('#chapter-count').textContent='';
-      $('#selection-count').textContent='';
+      const text=componentText(doc.text,doc.name);
+      setText(wordNode,say(`全文 ${Writer.countText(text).toLocaleString()} 字`,`Total ${Writer.countText(text).toLocaleString()} characters`));
+      setText(chapterNode,t('富文本'));
+      setText(cursorNode,'');
+      setText(chapterCountNode,'');
+      setText(selectionNode,'');
       $('#outline-list').replaceChildren();
       $('#quick-undo').disabled=activeUndoDepth()===0;
       $('#quick-redo').disabled=activeRedoDepth()===0;
@@ -424,10 +447,11 @@ function updateStats(){
     }catch{}
   }
   const idx=ensureIndex(),pos=view.state.selection.main.head,row=view.state.doc.lineAt(pos),section=Writer.sectionAt(idx,row.number-1);
-  $('#chapter-count').textContent=say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`);
-  {const chapterCount=(section?.count||0).toLocaleString('en-US'),total=idx.total.toLocaleString('en-US');$('#word-count').textContent=say(`本章 ${chapterCount} / 全文 ${total} 字`,`Chapter ${chapterCount} / Total ${total} chars`);}
-  $('#current-chapter').textContent=section?.title||t('全文');
-  $('#cursor-position').textContent=say(`行 ${row.number}，列 ${pos-row.from+1}`,`Ln ${row.number}, Col ${pos-row.from+1}`);
+  setText(chapterCountNode,say(`${idx.chapterCount} 章`,`${idx.chapterCount} chapters`));
+  const chapterCount=(section?.count||0).toLocaleString('en-US'),total=idx.total.toLocaleString('en-US');
+  setText(wordNode,say(`本章 ${chapterCount} / 全文 ${total} 字`,`Chapter ${chapterCount} / Total ${total} chars`));
+  setText(chapterNode,section?.title||t('全文'));
+  setText(cursorNode,say(`行 ${row.number}，列 ${pos-row.from+1}`,`Ln ${row.number}, Col ${pos-row.from+1}`));
   renderSelectionCount();
   renderOutline(section);
   $('#quick-undo').disabled=activeUndoDepth()===0;$('#quick-redo').disabled=activeRedoDepth()===0;
@@ -437,16 +461,29 @@ function updateStats(){
 let selectionCountTimer=0;
 function renderSelectionCount(){
   clearTimeout(selectionCountTimer);const selection=view.state.selection.main,output=$('#selection-count'),count=()=>say(`选中 ${Writer.countText(view.state.sliceDoc(selection.from,selection.to),projectWriter(workspace,current()).countMode)} 字`,`${Writer.countText(view.state.sliceDoc(selection.from,selection.to),projectWriter(workspace,current()).countMode)} selected chars`);
-  if(selection.empty)output.textContent='';else if(selection.to-selection.from<=4000)output.textContent=count();else{
+  if(selection.empty)setText(output,'');else if(selection.to-selection.from<=4000)setText(output,count());else{
     const state=view.state;
-    selectionCountTimer=setTimeout(()=>{if(view?.state===state)output.textContent=count();},160);
+    selectionCountTimer=setTimeout(()=>{if(view?.state===state)setText(output,count());},160);
   }
 }
-function languageFor(doc){return languageSupport(doc);}
+// Markdown's inline parser is by far the most expensive per-keystroke work on a long manuscript: on a 12 万字 file
+// it re-parses enough of the document that every key press blocks the main thread for tens of milliseconds on a
+// phone. Above this size the source keeps its plain text and every editing feature, but syntax colours are paused.
+const LONG_PLAIN_LIMIT=60000;
+let longPlainNoticed=false,plainModeDoc=null;
+function longDocPlain(doc,length){
+  if(!doc||workspace?.settings?.longDocPlain===false)return false;
+  if(documentKind(doc)!=='MD')return false;
+  const size=length??(view&&current()?.id===doc.id?view.state.doc.length:doc.text.length);
+  return size>LONG_PLAIN_LIMIT;
+}
+function noticeLongPlain(){if(longPlainNoticed)return;longPlainNoticed=true;toastLater(t('长文模式：已暂停 Markdown 语法着色，输入更跟手；可在设置中恢复。'));}
+function languageFor(doc){return longDocPlain(doc)?[]:languageSupport(doc);}
 function activateLanguage(doc){
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
+  if(longDocPlain(doc)){noticeLongPlain();return;}
   const name=doc.name,kind=doc.kind;
-  loadLanguage(doc).then(extension=>{if(current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind&&view)view.dispatch({effects:languages.reconfigure(extension)});}).catch(fail);
+  loadLanguage(doc).then(extension=>{if(current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind&&view&&!longDocPlain(doc))view.dispatch({effects:languages.reconfigure(extension)});}).catch(fail);
 }
 function refreshFileType(doc){
   const effects=[languages.reconfigure(languageFor(doc)),completer.reconfigure(projectConfig(workspace,doc)?.config?.editor?.completion===false
@@ -623,9 +660,14 @@ function renderFormatTools(){
   // The style button names the style under the cursor: the characters' first, else the paragraph's.
   const styles=stylesFor(doc),active=styleAt(state),name=(styles[active.chars]===BUILTIN_STYLES[active.chars]?t(styles[active.chars]?.label||''):styles[active.chars]?.label)||(styles[active.paragraph]===BUILTIN_STYLES[active.paragraph]?t(styles[active.paragraph]?.label||''):styles[active.paragraph]?.label)||'';
   $('#format-style-label').textContent=name||t('样式');$('#format-style').classList.toggle('active',!!name);$('#format-style').title=name?say(`命名样式：${name}${active.chars?'（文字）':'（整段）'}`,`Named style: ${name}${active.chars?' (text)':' (paragraph)'}`):t('命名样式：作用于选中文字或整段');
-  const review=$('#format-review');review.hidden=!value.review.length;review.textContent=say(`待确认 ${value.review.length}`,`${value.review.length} need review`);
+  const review=$('#format-review');review.hidden=!value.review.length;setText(review,say(`待确认 ${value.review.length}`,`${value.review.length} need review`));
   stylePanel.refresh();
 }
+// Selection changes arrive several times per frame while typing or dragging; both panels only need the last state.
+let formatFrame=0;
+function queueFormatTools(){if(formatFrame)return;formatFrame=requestAnimationFrame(()=>{formatFrame=0;if(view)renderFormatTools();});}
+let statsFrame=0;
+function queueStats(){if(statsFrame)return;statsFrame=requestAnimationFrame(()=>{statsFrame=0;if(view)updateStats();});}
 const formatBlocked=()=>{if(view.state.readOnly){toast(t('项目正在提交，请稍后再改格式。'));return true;}if(brokenFormats.has(current().id)){toast(t('格式无法保存：作品配置 .vela 或其中的格式记录有错误，请先修复。'));return true;}return false;};
 const guardFormat=()=>{if(!view||!richTextEnabled(current()))return false;return !formatBlocked();};
 function showRubyDialog(){
@@ -748,12 +790,13 @@ function refreshLineNumbers(){
   if(view&&current())view.dispatch({effects:lineNumberSlot.reconfigure(lineNumberExtensions(current()))});
 }
 function sourceRenderExtensions(doc){
-  const editor=projectConfig(workspace,doc)?.config?.editor;
+  const editor=projectConfig(workspace,doc)?.config?.editor,plain=longDocPlain(doc);
   return [
     outlineMarkers(()=>projectConfig(workspace,doc)?.config?.formats?.outline?.showEditorMarkers===false?[]:documents?.outlineAnchors.entries(doc)||[],openOutlineMarkers),
     lineNumberSlot.of(lineNumberExtensions(doc)),
-    languages.of(languageFor(doc)),
-    syntaxHighlighting(defaultHighlightStyle),
+    // A re-parsed language on every key press is what makes a very long Markdown file feel heavy; plain source
+    // keeps rendering, wrapping, search and completion while dropping that parse.
+    ...(plain?[]:[languages.of(languageFor(doc)),syntaxHighlighting(defaultHighlightStyle)]),
     editor?.wrap===false?[]:indentedLineWrapping('same')
   ];
 }
@@ -797,6 +840,15 @@ function makeState(doc){
       if(!planningPreview()&&(update.view.hasFocus||update.transactions.some(tr=>tr.isUserEvent('input')||tr.isUserEvent('delete')||tr.isUserEvent('undo')||tr.isUserEvent('redo'))))setSidebar('outline',false);
       const d=current();
       if(!d)return;
+      // Cross the long-document threshold in either direction without reopening the file.
+      if(documentKind(d)==='MD'&&!isPreview){
+        const plain=longDocPlain(d,update.state.doc.length),applied=plainModeDoc===d.id;
+        document.body.classList.toggle('long-plain',plain);
+        if(plain!==applied){
+          plainModeDoc=plain?d.id:null;
+          queueMicrotask(()=>{if(view&&current()?.id===d.id){view.dispatch({effects:sourceRendering.reconfigure(sourceRenderExtensions(d))});if(plain){view.dispatch({effects:languages.reconfigure([])});noticeLongPlain();}else activateLanguage(d);}});
+        }
+      }
       dailyWriting(update);
       const changes=[];
       update.changes.iterChanges((from,to,_a,_b,insert)=>changes.push({from,to,insert:insert.toString()}));
@@ -820,11 +872,12 @@ function makeState(doc){
     }
   if(!update.docChanged&&formatsOf(update.state)!==formatsOf(update.startState)){scheduleSave();renderFormatTools();}
   if(update.selectionSet){
-      renderFormatTools();
+      // Pinyin/Japanese IME previews fire selection updates for every candidate; the chrome catches up once the
+      // composition is committed instead of re-laying out the status line under the candidate window.
+      if(!update.view.composing){queueFormatTools();if(!update.docChanged)queueStats();}
       selectionMenu.changed();
       const range=update.state.selection.main;
       workspace.editorPositions={...workspace.editorPositions,[workspace.activeId]:{anchor:range.anchor,head:range.head}};
-      if(!update.docChanged)updateStats();
     }
   if(update.docChanged&&isPreview&&documentKind(current())==='TEX')texPreview?.changed();
   if(update.docChanged||update.selectionSet){extensionContext.changed();$('#quick-undo').disabled=activeUndoDepth()===0;$('#quick-redo').disabled=activeRedoDepth()===0;}
@@ -847,7 +900,24 @@ function migrateConfigs(schedule=true){
   }});
   if(changed.length&&schedule&&window.velaReady)scheduleWorkspaceSave();
 }
-function renderDocuments(){
+// Counting every document is linear in the whole workspace, so list rows show a cached number and the rest are
+// counted in idle slices after the first paint. Without this a workspace of a thousand chapters freezes startup.
+let fileCountWarm=0;
+const idleRun=(fn,timeout)=>typeof requestIdleCallback==='function'?requestIdleCallback(fn,{timeout}):setTimeout(()=>fn(null),80);
+function warmFileCounts(docs){
+  const token=++fileCountWarm,pending=docs.filter(doc=>documentTextInfo(doc).peek()===null);
+  if(!pending.length)return;
+  const chunk=deadline=>{
+    if(token!==fileCountWarm)return;
+    let done=0;
+    while(pending.length&&done<12&&(!deadline||deadline.timeRemaining()>4)){documentTextInfo(pending.shift()).count();done++;}
+    if(pending.length)idleRun(chunk,400);else{fileListRevision='';if(!home)renderDocuments(true);}
+  };
+  idleRun(chunk,600);
+}
+const fileCountLabel=doc=>{const value=documentTextInfo(doc).peek();return value===null?'…':value.toLocaleString();};
+const libraryOpen=()=>document.body.classList.contains('show-library');
+function renderDocuments(skipWarm=false){
   migrateConfigs();
   const query=$('#doc-search').value.toLowerCase();
   const allPaths=new Set(workspace.documents.map(documentPath));
@@ -855,10 +925,15 @@ function renderDocuments(){
   $('#doc-count').textContent=workspace.documents.length;
   $('#selected-folder').textContent=selectedFolder;$('#file-sort').value=workspace.settings.filesSort||'name';$('#paste-file').disabled=!fileClipboard;
   reconcilePanel($('#document-tabs'),workspace.openIds.map(id=>workspace.documents.find(d=>d.id===id)).filter(Boolean).map(d=>`<div class="document-tab ${d.id===workspace.activeId?'active':''}"><button class="tab-open" role="tab" aria-selected="${d.id===workspace.activeId}" data-tab="${esc(d.id)}"><span class="file-kind">${(documentKind(d)==='OUTLINE'?'PCS':documentKind(d)==='MAP'?'VLMP':fileIcon(documentKind(d)))}</span><strong>${esc(d.name)}</strong><span class="tab-dirty">${d.id===workspace.activeId&&session.dirty?'●':''}</span></button><button class="tab-close" data-close="${esc(d.id)}" title="${say(`关闭 ${esc(d.name)} (Ctrl+W)`,`Close ${esc(d.name)} (Ctrl+W)`)}" aria-label="${say(`关闭 ${esc(d.name)}`,`Close ${esc(d.name)}`)}">×</button></div>`).join(''));
-  const revision=JSON.stringify([workspace.storage?.id,workspace.folders,workspace.entries,workspace.settings.filesSort,workspace.settings.language,docs.map(doc=>[doc.id,doc.name,documentPath(doc),documentKind(doc),doc.updatedAt,doc.text.length,documentTextInfo(doc).count(),!!doc.remote,gitFileState(workspace,doc)])]);
+  // Counts and edit timestamps are deliberately absent from the revision: they change with every keystroke and
+  // would rebuild the whole list. The date only needs day precision.
+  const revision=JSON.stringify([workspace.storage?.id,workspace.folders,workspace.entries,workspace.settings.filesSort,workspace.settings.language,docs.map(doc=>[doc.id,doc.name,documentPath(doc),documentKind(doc),Math.floor((doc.updatedAt||0)/86400000),!!doc.remote,gitFileState(workspace,doc)])]);
   if(revision===fileListRevision){renderDocumentSelection();return;}fileListRevision=revision;
-  if(workspace.storage?.id||workspace.folders?.length||workspace.entries?.length){reconcilePanel($('#doc-list'),folderTree(workspace,docs,esc,selectedFolder,workspace.settings.filesSort));renderTabDirty();return;}
-  reconcilePanel($('#doc-list'),docs.map(d=>`<div class="doc-item ${d.id===workspace.activeId?'active':''}"><button class="doc-open" data-doc="${esc(d.id)}"><span class="doc-symbol">${fileIcon(documentKind(d))}</span><span class="doc-info"><strong>${esc(d.name)}<span class="git-file-state">${gitFileState(workspace,d)}</span></strong><small>${say(`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${documentTextInfo(d).count().toLocaleString()} 字${d.remote?' · Git':''}`,`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${documentTextInfo(d).count().toLocaleString()} characters${d.remote?' · Git':''}`)}</small></span></button><button class="doc-menu" data-menu="${esc(d.id)}" title="${t('文稿操作')}" aria-label="${say(`${esc(d.name)} 文稿操作`,`${esc(d.name)} document actions`)}">···</button></div>`).join('')||`<p class="blank">${t('没有找到文稿。')}</p>`);renderTabDirty();
+  // The drawer is closed on phones while writing; building its rows is wasted work until it opens.
+  if(!libraryOpen())return;
+  if(workspace.storage?.id||workspace.folders?.length||workspace.entries?.length){reconcilePanel($('#doc-list'),folderTree(workspace,docs,esc,selectedFolder,workspace.settings.filesSort));renderTabDirty();if(!skipWarm)warmFileCounts(docs);return;}
+  reconcilePanel($('#doc-list'),docs.map(d=>`<div class="doc-item ${d.id===workspace.activeId?'active':''}"><button class="doc-open" data-doc="${esc(d.id)}"><span class="doc-symbol">${fileIcon(documentKind(d))}</span><span class="doc-info"><strong>${esc(d.name)}<span class="git-file-state">${gitFileState(workspace,d)}</span></strong><small>${say(`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${fileCountLabel(d)} 字${d.remote?' · Git':''}`,`${new Date(d.updatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})} · ${fileCountLabel(d)} characters${d.remote?' · Git':''}`)}</small></span></button><button class="doc-menu" data-menu="${esc(d.id)}" title="${t('文稿操作')}" aria-label="${say(`${esc(d.name)} 文稿操作`,`${esc(d.name)} document actions`)}">···</button></div>`).join('')||`<p class="blank">${t('没有找到文稿。')}</p>`);renderTabDirty();
+  if(!skipWarm)warmFileCounts(docs);
 }
 function renderDocumentSelection(){
   const tabs=[...document.querySelectorAll('#document-tabs [data-tab]')];
@@ -904,7 +979,7 @@ function switchDocument(id){
     editorStates.set(workspace.activeId,view.state);
     if(session.dirty&&!save())return;
     if(workspace.activeId!==id){rememberPosition(workspace.activeId,view.state);rememberScroll(workspace.activeId);}
-    while(editorStates.size>8)editorStates.delete(editorStates.keys().next().value);
+    while(editorStates.size>editorStateLimit())editorStates.delete(editorStates.keys().next().value);
   }
   $('#preview').planningDispose?.();$('#preview').planningDispose=null;pluginUi.mountPlanning(null,null);
   const alreadyOpen=workspace.openIds.includes(id);if(!alreadyOpen)workspace.openIds.push(id);
@@ -914,7 +989,7 @@ function switchDocument(id){
   const kept=editorStates.get(id),reused=!!kept&&kept.doc.toString()===doc.text;if(view)view.setState(reused?kept:makeState(doc));else view=new EditorView({state:reused?kept:makeState(doc),parent:$('#editor')});if(!reused)restorePosition(doc);else restoreScroll(id);
   if(reused){const rendering=isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))?[]:sourceRenderExtensions(doc);const effects=[editorAppearance.reconfigure(editorAppearanceExtensions(doc)),sourceRendering.reconfigure(rendering)];if(rendering.length)effects.push(lineNumberSlot.reconfigure(lineNumberExtensions(doc)));view.dispatch({effects});refreshFileType(doc);}
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))&&sourceRendering.get(view.state)?.length)view.dispatch({effects:sourceRendering.reconfigure([])});
-  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);applyEditorLineHeight(doc);$('#current-name').textContent=doc.name;
+  activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);applyEditorLineHeight(doc);document.body.classList.toggle('long-plain',longDocPlain(doc));plainModeDoc=longDocPlain(doc)?doc.id:null;if(longDocPlain(doc))noticeLongPlain();$('#current-name').textContent=doc.name;
   updateEditorVisibility();if(alreadyOpen)renderDocumentSelection();else renderDocuments();updateStats();if(isPreview)renderPreview();scheduleWorkspaceSave();if(pageName!=='write'||document.body.dataset.page!=='write')showView('write');else sidebars.update();plugins?.emit('switch-file',plugins.activeFile);
 }
 function closeDocument(id){
@@ -1715,6 +1790,10 @@ function setSidebar(name,open,animate=true){
   $('#outline-toggle').setAttribute('aria-expanded',String(document.body.classList.contains('show-outline')));
   $('#mobile-library').classList.toggle('active-tool',document.body.classList.contains('show-library'));
   $('#outline-toggle').classList.toggle('active-tool',document.body.classList.contains('show-outline'));
+  // The outline is only built while its panel is open (see renderOutline); opening it refreshes the list.
+  if(name==='outline'&&open&&!home&&view){outlineRevision='';updateStats();}
+  // The file list is only built while its drawer is open; opening it fills the rows that were skipped.
+  if(name==='library'&&open&&workspace){fileListRevision='';renderDocuments();}
 }
 $('#outline-toggle').onclick=()=>{
   if(pageName==='reader'){reader?.toggleOutline();return;}
@@ -1727,9 +1806,9 @@ $('#outline-toggle').onclick=()=>{
   setSidebar('outline',!document.body.classList.contains('show-outline'));
 };
 $('#mobile-library').onclick=()=>{
-  workspace.settings.libraryOpen=!document.body.classList.contains('show-library');
-  if(workspace.settings.libraryOpen)renderDocuments();
-  setSidebar('library',workspace.settings.libraryOpen,true);
+  const open=!document.body.classList.contains('show-library');
+  workspace.settings.libraryOpen=open;
+  setSidebar('library',open,true);
   scheduleWorkspaceSave();
 };
 $('#close-outline').onclick=()=>{setSidebar('outline',false);$('#outline-toggle').focus({preventScroll:true});};
@@ -1906,7 +1985,10 @@ function showAppearance(){
   $('#quick-size-up').onclick=()=>step(1);
   $('#quick-line-height').onchange=event=>{setEditorLineHeight(event.target.value);save();};
 }
-setInterval(()=>takeSnapshot(),120000);
+// Snapshotting copies the whole document into localStorage; run it when the thread is idle, never mid-keystroke.
+// Composition previews are DOM-only; once committed, the status line, format buttons and counts refresh together.
+document.addEventListener('compositionend',()=>{if(view){queueStats();queueFormatTools();}},true);
+setInterval(()=>idleRun(()=>takeSnapshot(),3000),120000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)takeSnapshot();});
 if(!native||['android','windows'].includes(environment?.platform))bindTextZoom($('.paper'),()=>textFontSize,setFontSize,()=>{save();toast(say(`文字字号 ${textFontSize} px`,`Font size ${textFontSize} px`));});
 window.wenzhouNativeScale=factor=>{
@@ -1998,7 +2080,7 @@ async function showSettings(group){
           if(['novelLineNumbers','autoNouns','highlightTerms','glossaryPanel'].includes(name))writeWorkPreference('editor',name==='novelLineNumbers'?'lineNumbers':name,value);
           settings[name]=value;
           if(name==='novelLineNumbers')refreshLineNumbers();
-          if(['autoNouns','highlightTerms','glossaryPanel','richText'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
+          if(['autoNouns','highlightTerms','glossaryPanel','richText','longDocPlain'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
         }
         save();
       },
@@ -2471,7 +2553,8 @@ async function boot(){try{
     },addFile:(name,text)=>addDocument(newDocument(fileName(name),text)),toast,fail,refreshCommands:refreshPluginCommands,ui:pluginUi,message:(title,message)=>pluginDialog(title,message,'alert'),confirm:(title,message)=>pluginDialog(title,message,'confirm'),prompt:(title,value)=>pluginDialog(title,'','prompt',value)});
   // English waits for its dictionary chunk; if that fails the app stays in Chinese rather than not starting.
   await initI18n(workspace.settings.language).catch(fail);
-  renderAppLabels();
+  // Chinese already rendered its labels at module load; only a translated shell needs the second pass.
+  if(workspace.settings.language==='en')renderAppLabels();
   texCompiler=new TexCompiler({manageComponents:showPlugins,workspace:()=>workspace,plugins:()=>plugins,project:doc=>projectConfig(workspace,doc)});
   createTexPreview=()=>new PdfPreview({compiler:texCompiler,fail,jump:(path,line)=>{
       const folder=projectConfig(workspace,current())?.folder||parentPath(documentPath(current())),doc=workspace.documents.find(doc=>documentPath(doc)===(folder?folder+'/':'')+path)||current();
