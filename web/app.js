@@ -40,7 +40,8 @@ import {inlineLineNumbers} from './inline-line-numbers.mjs';
 import {EditorView, keymap, highlightActiveLine} from '@codemirror/view';
 import {history, historyKeymap, defaultKeymap, undo, redo, undoDepth, redoDepth} from '@codemirror/commands';
 import {searchKeymap, openSearchPanel, highlightSelectionMatches} from '@codemirror/search';
-import {languageSupport,loadLanguage} from './languages.mjs';
+import {languageSupport,loadLanguage,markdownParserFor} from './languages.mjs';
+import {viewportMarkdown} from './markdown-viewport.mjs';
 import {TexCompiler} from './tex-compiler.mjs';
 import {syntaxHighlighting, defaultHighlightStyle} from '@codemirror/language';
 import Writer from '../vendor/acode-writer/src/core.js';
@@ -441,11 +442,21 @@ function renderSelectionCount(){
     selectionCountTimer=setTimeout(()=>{if(view?.state===state)output.textContent=count();},160);
   }
 }
-function languageFor(doc){return languageSupport(doc);}
+const LONG_MARKDOWN_LIMIT=60000;
+const longMarkdownLanguage=viewportMarkdown(markdownParserFor);
+function useViewportMarkdown(doc,length){
+  return workspace?.settings?.longDocPlain===true&&documentKind(doc)==='MD'&&length>LONG_MARKDOWN_LIMIT;
+}
+function languageFor(doc){return useViewportMarkdown(doc,doc.text.length)&&markdownParserFor()?longMarkdownLanguage:languageSupport(doc);}
 function activateLanguage(doc){
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
   const name=doc.name,kind=doc.kind;
-  loadLanguage(doc).then(extension=>{if(current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind&&view)view.dispatch({effects:languages.reconfigure(extension)});}).catch(fail);
+  const editor=view;
+  loadLanguage(doc).then(extension=>{
+    if(!editor||view!==editor||current()?.id!==doc.id||current()?.name!==name||current()?.kind!==kind)return;
+    const next=useViewportMarkdown(doc,editor.state.doc.length)?longMarkdownLanguage:extension;
+    if(languages.get(editor.state)!==next)editor.dispatch({effects:languages.reconfigure(next)});
+  }).catch(fail);
 }
 function refreshFileType(doc){
   const effects=[languages.reconfigure(languageFor(doc)),completer.reconfigure(projectConfig(workspace,doc)?.config?.editor?.completion===false
@@ -796,6 +807,10 @@ function makeState(doc){
       if(!planningPreview()&&(update.view.hasFocus||update.transactions.some(tr=>tr.isUserEvent('input')||tr.isUserEvent('delete')||tr.isUserEvent('undo')||tr.isUserEvent('redo'))))setSidebar('outline',false);
       const d=current();
       if(!d)return;
+      if(useViewportMarkdown(d,update.startState.doc.length)!==useViewportMarkdown(d,update.state.doc.length)){
+        const editor=update.view;
+        queueMicrotask(()=>{if(view===editor&&current()?.id===d.id)activateLanguage(d);});
+      }
       dailyWriting(update);
       const changes=[];
       update.changes.iterChanges((from,to,_a,_b,insert)=>changes.push({from,to,insert:insert.toString()}));
@@ -1953,7 +1968,7 @@ async function showSettings(group){
           if(['novelLineNumbers','autoNouns','highlightTerms','glossaryPanel'].includes(name))writeWorkPreference('editor',name==='novelLineNumbers'?'lineNumbers':name,value);
           settings[name]=value;
           if(name==='novelLineNumbers')refreshLineNumbers();
-          if(['autoNouns','highlightTerms','glossaryPanel','richText'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
+          if(['autoNouns','highlightTerms','glossaryPanel','richText','longDocPlain'].includes(name)){editorStates.clear();if(current())refreshFileType(current());}
         }
         save();
       },

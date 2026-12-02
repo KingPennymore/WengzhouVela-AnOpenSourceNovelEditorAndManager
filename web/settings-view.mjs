@@ -30,6 +30,7 @@ export function mountSettings(root,host,{group}={}){
     item('editing','fontSize','number',t('文字字号'),'',{min:10,max:40}),
     item('editing','richText','switch',t('TXT 格式工具'),t('粗体、着重号、注音、插图和样式；格式保存在作品配置 .vela 中，TXT 正文不变。')),
     item('editing','novelLineNumbers','switch',t('小说模式显示行号')),
+    item('editing','longDocPlain','switch',say('长文只高亮可见区域','Highlight only the visible part of long Markdown'),say('仅影响超过 60,000 字符的 Markdown 源码高亮。跨屏代码块等结构的颜色可能不完整；不改变正文、预览或导出。','Only affects source highlighting for Markdown over 60,000 characters. Highlighting may be incomplete for constructs spanning the viewport; text, preview and exports are unchanged.')),
     item('terms','autoNouns','switch',t('正文名词候选补全'),t('本地推测人名、地名等候选，不自动加入术语库。'),{default:true}),
     item('terms','highlightTerms','switch',t('正文术语高亮与释义'),say('显示术语库中的释义。','Show definitions from the glossary.')),
     item('terms','glossaryPanel','switch',t('正文与术语库同屏'),say('在正文旁显示关联的术语库。','Show the linked glossary beside the manuscript.')),

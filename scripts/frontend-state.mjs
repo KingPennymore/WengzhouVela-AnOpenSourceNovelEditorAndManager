@@ -4,7 +4,7 @@ import { join, posix } from 'node:path';
 
 export const resourceDir = 'entry/src/main/resources/rawfile/web';
 const manifestName = 'build-manifest.json';
-const required = ['index.html', 'startup.js', 'startup.css', 'app.js', 'style.css', 'editor.css', 'licenses.js', 'version.json', 'noun-worker.js', 'map-simplify-worker.js'];
+const required = ['index.html', 'startup.js', 'startup.css', 'app.js', 'style.css', 'editor.css', 'licenses.js', 'version.json', 'noun-worker.js', 'map-simplify-worker.js', 'markdown-highlight-worker.js'];
 
 function filesIn(root, directory) {
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap(entry => {
