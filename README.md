@@ -1,3 +1,5 @@
+# 支持文舟ios和macos开发：https://afdian.com/a/LeRusseBesuhof
+
 # 文舟 Vela · 开源小说创作 / 阅读工具
 
 文舟（Vela）是面向 HarmonyOS NEXT、Android 和 Windows 的开源小说创作与阅读工具。整部小说可以写在一个 TXT / Markdown 文件里，也可以用工作区组织多个文稿、附件和作品配置；写好的作品可以在应用内阅读、导出为 EPUB，或通过 GitHub / Gitee 同步。
