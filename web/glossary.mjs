@@ -83,13 +83,12 @@ export function glossaryTerms(workspace,doc){
     cached=lookup.results.get(key);
   if(cached&&texts.every((text,index)=>cached.texts[index]===text))return cached.result;
   const result=[],
-    seen=new Map(),
-    documents=lookup.libraries;
-  for(const path of paths){
-    const source=documents.get(path);
-    if(!source||documentKind(source)!=='GLY')continue;
+    seen=new Map();
+  for(const [index,source] of sources.entries()){
+    if(!source)continue;
+    const path=paths[index];
     let parsed=cache.get(source);
-    if(parsed?.text!==source.text){
+    if(!parsed||parsed.text!==source.text){
       try {
         parsed={text:source.text,value:parseGlossary(source.text)};
       } catch {

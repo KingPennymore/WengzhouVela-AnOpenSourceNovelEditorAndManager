@@ -53,9 +53,13 @@ import {native,transport,readWorkspace,saveWorkspace,saveWorkspaceAsync,exportTe
 import {shortcuts,matchesKey} from './shortcuts.mjs';
 import {SidebarLayout} from './sidebars.mjs';
 import {reconcilePanel,textInfoCache} from './document-panels.mjs';
+import {createWorkbench,workbenchLayoutName} from './workbench.mjs';
+import {createDocumentPanes,replayPreviewButton} from './document-pane.mjs';
+import {WORKBENCH_EXTENSION,withWorkbench,workbenchSourceTree} from './workbench-config.mjs';
+import {workbenchLayouts} from './workbench-session.mjs';
 import {mountStatusLine} from './status-line.mjs';
 import {UIShell} from './ui-shell.mjs';
-import {createVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate} from './vela.mjs';
+import {createVela,parseVela,velaText,projectConfig,projectWriter,editorPreferences,setVelaPreference,includeNewReadingFile,rewriteVelaFiles,configFolder,readable,GLOBAL_VELA_PATH,globalConfig,formatHome,legacySidecar,addFormatRecord,configStyles,readPosition,positionEntry,positionOffset,positionUpdate} from './vela.mjs';
 import {completionExtensions} from './completion.mjs';
 import {syncTextEqual} from './vela-sync.mjs';
 import {initI18n,setLanguage,t,say} from './i18n.mjs';
@@ -80,9 +84,9 @@ import {createExportDialogs} from './export-dialogs.mjs';
 import {createFileDialogs} from './file-dialogs.mjs';
 import {renderPlainChapters} from './reader-layout.mjs';
 import {textPoint,invalidateTextIndex} from './reading-position.mjs';
-import {loadOutlineView,loadMapView,loadPdfPreview,loadReader,loadLatexEditor,loadMarkdownPreview,loadHtmlPreview,loadGuide,loadSubscriptions,loadUpdateView,loadGlossaryView,loadAiAssistant,loadSettingsView,loadStartPage,chunkFailure} from './lazy.mjs';
+import {loadOutlineView,loadMapView,loadPdfPreview,loadReader,loadLatexEditor,loadMarkdownPreview,loadHtmlPreview,loadGuide,loadSubscriptions,loadUpdateView,loadGlossaryView,loadSettingsView,loadStartPage,chunkFailure} from './lazy.mjs';
 import {fromBase64} from './plugin-package.mjs';
-import {documentPath,uniquePath,preparePaths,adoptFolder,folderTree,gitFileState} from './workspace.mjs';
+import {documentPath,uniquePath,preparePaths,adoptFolder,folderTree,gitFileState,canOpenWorkspaceEntry} from './workspace.mjs';
 import {chapterSettings,chapterMatcher} from './chapters.mjs';
 import {glossaryPaths,glossaryTerms,parseGlossary,glossaryText,createGlossary} from './glossary.mjs';
 import {beginViewSession} from './view-session.mjs';
@@ -95,6 +99,7 @@ import {EditorIndex} from './editor-index.mjs';
 import {EditingTools} from './editing-view.mjs';
 import {SyncActivity} from './sync-status.mjs';
 import {bindViewport} from './viewport.mjs';
+import {createWindowMenu} from './window-menu.mjs';
 import {editorSearch} from './search-panel.mjs';
 import {readSidecar,sidecarRecord,buildRecord,resolveRecord,recordEmpty,sidecarPath,sidecarTarget,imagePath} from './rich-text.mjs';
 import {richTextExtensions,formatsOf,setFormats,toggleInline,toggleAlign,toggleBlock,clearStyles,clearFormats,applyStyle,styleAt,setRuby,rubyAt,insertImage,updateImage,blockStyleAt,settleReview,isFormatActive,formatStyles,imageLoader,tableLoader} from './rich-text-editor.mjs';
@@ -165,8 +170,8 @@ let workspace,view,index,indexDoc,indexSettings='',statsTimer,toastTimer,outline
 let isPreview=false,dialogHandler=null,dialogCancel=null,dialogBusy=false,dialogVersion=0;
 let dialogReturnFocus=null,dialogSubmitLabel='确定',dialogDisabledFields=[];
 // Split feature instances are created on first use (web/lazy.mjs).
-let texCompiler,texPreview,PdfPreview,createTexPreview,Reader,createReader,md,sanitize,htmlPreview,glossaryView,createSubscriptions;
-const ensureMarkdown=()=>loadMarkdownPreview().then(module=>{md=module.md;sanitize=module.sanitize;return module;});
+let texCompiler,texPreview,PdfPreview,createTexPreview,Reader,createReader,md,sanitize,renderMarkdownPreview,htmlPreview,glossaryView,createSubscriptions;
+const ensureMarkdown=()=>loadMarkdownPreview().then(module=>{({md,sanitize,renderMarkdownPreview}=module);return module;});
 const ensureSubscriptions=()=>subscriptions?Promise.resolve(subscriptions):loadSubscriptions().then(module=>subscriptions??=createSubscriptions(module.Subscriptions));
 function chunkLoading(root){root.innerHTML=`<p class="blank" role="status">${t('正在读取…')}</p>`;}
 const ensurePdfPreview=()=>PdfPreview?Promise.resolve(PdfPreview):loadPdfPreview().then(module=>PdfPreview=module.PdfPreview);
@@ -183,6 +188,11 @@ const stylePanel=bindStylePanel({button:$('#format-style'),escape:esc,getState:(
 },apply:(id,scope)=>formatCommand(v=>applyStyle(v,id,scope))(),clear:()=>formatCommand(v=>clearStyles(v))(),manage:()=>showStyleManager()});
 let selectedFolder='',pageName='write',reader,subscriptions,readerFullscreen=false,fullscreenTask=Promise.resolve();
 const ui=new UIShell(environment);
+const windowMenu=createWindowMenu({
+  document,closeChoices:closeAppChoices,
+  closeTransient:()=>{ui.close();selectionMenu.hide();},
+  fallbackFocus:()=>$('#editor:not([hidden]) .cm-content')||$('#workbench-add'),
+});
 // Plugin slots live inside existing regions; empty slots stay hidden so the default interface is unchanged.
 const pluginRoots={'top-toolbar':null};
 {
@@ -235,7 +245,6 @@ const mapDirectory=registerMapDirectory({sidebars:sidebarViews,context:extension
 extensionContext.subscribe(()=>sidebarViews.refresh());
 new MutationObserver(()=>extensionContext.changed()).observe(document.body,{attributes:true,attributeFilter:['class','style','data-page']});
 document.addEventListener('visibilitychange',()=>{sidebarViews.refresh();extensionContext.changed();});
-bindViewport(()=>{layoutShell();sidebars.update(false);view?.requestMeasure();});
 let fileClipboard=null;
 // Top-level state the extracted modules (repository view, dialogs, subscription sync) read and write. Every access
 // goes through to the variable here, so a module never holds a stale workspace or editor view.
@@ -251,8 +260,6 @@ const appState={
 const withState=services=>Object.assign(Object.create(appState),services);
 const sourceRendering=new Compartment(),editorAppearance=new Compartment(),lineNumberSlot=new Compartment(),formatEnv=new Compartment(),pluginExtras=new Compartment(),projectReadonly=new Compartment(),completer=new Compartment(),pluginKeys=new Compartment(),languages=new Compartment(),systemTheme=matchMedia('(prefers-color-scheme: dark)');
 const editorStates=new Map(),editorScrolls=new Map();
-const aiSuggestionSlot=new Compartment();
-let aiSuggestions=[];
 const editorIndexes=new WeakMap();
 const session = new WorkspaceSession({
   locked: () => projectLocked,
@@ -274,6 +281,87 @@ const session = new WorkspaceSession({
   fail,
 });
 const current=()=>workspace.documents.find(d=>d.id===workspace.activeId);
+const writingDisplayModes=new Map();
+const writingScrolls=new WeakMap();
+const paneViews=createDocumentPanes({
+  stateFor:makeMirrorState,
+  previewFor:(root,doc,alive)=>renderPreview({root,mirror:{doc,alive}}),
+  toolsFor:mirrorTools,
+  loadSource:loadEditorLanguage,
+  onError:(error,root)=>chunkFailure(root,error,()=>workbench.update()),
+});
+const workbench=createWorkbench({
+  layout:$('.writing-layout'),
+  paper:$('.paper'),
+  workspace:()=>workspace,
+  current,
+  context(doc){
+    const project=doc?projectConfig(workspace,doc):globalConfig(workspace);
+    return project?.doc?{...project,id:project.doc.id}:null;
+  },
+  availablePage:()=>pageName==='write'&&!home&&!document.body.classList.contains('focus'),
+  onChange:()=>{if(documents)updateEditorVisibility();},
+  openDocument:openWritingPane,
+  rememberEditor:rememberWritingView,
+  focusEditor:focusWritingEditor,
+  onPaneMenu:openPaneMenu,
+  onGroupMenu:openGroupMenu,
+  renderPane(root,doc,pane){
+    const preview=pane?.previewMode??writingDisplayModes.get(doc.id)??defaultPreview(doc);
+    const editor=projectConfig(workspace,doc)?.config?.editor;
+    const fontSize=editor?.fontSize??workspace.settings.fontSize;
+    const styleKey=JSON.stringify([editor,workspace.settings.language,richTextEnabled(doc)?formatStamp(doc):null,fontSize,useViewportMarkdown(doc,doc.text.length)]);
+    paneViews.update(root,doc,pane,{preview,styleKey,fontSize});
+  },
+  clearPane:paneViews.clear,
+  describe:doc=>({kind:documentKind(doc),path:documentPath(doc),
+    mapSettings:documentKind(doc)==='MAP'?projectConfig(workspace,doc)?.config?.formats?.map:undefined}),
+  hydrate:paths=>hydratePlanningDocuments({paths:paths.filter(path=>!binaryDocumentName(path))}),
+  loadFile:loadWritingFile,
+  canOpenEntry:canOpenWorkspaceEntry,
+  openTabs(ids){
+    workspace.openIds=[...new Set([...workspace.openIds,...ids])];
+    renderDocuments();
+    scheduleWorkspaceSave();
+  },
+  notify:toast,fail,
+  canChangeDocument:()=>!session.dirty||save(),
+  canUseBindings(event){
+    const target=event.target;
+    if(['Alt-ArrowLeft','Mod-Shift-f','Mod-Alt-b','Mod-0'].some(binding=>matchesKey(event,binding)))return false;
+    return !$('#dialog').open&&!windowMenu.isOpen()&&target instanceof Element
+      &&!target.closest('.plugin-page')&&!shortcuts.some(([,binding])=>matchesKey(event,binding))
+      &&(!target.closest('input,textarea,select,[contenteditable=true]')||target.matches('.cm-content'));
+  }
+});
+document.addEventListener('keydown',workbench.keydown,true);
+bindViewport(()=>{layoutShell();sidebars.update(false);view?.requestMeasure();});
+function openWritingPane(id,paneId,event,region){
+  const target=paneViews.target(region,event);
+  const offset=target?.offset;
+  if(!switchDocument(id,{paneId}))return false;
+  if(Number.isInteger(offset)&&!isPreview){
+    view.dispatch({selection:{anchor:Math.min(offset,view.state.doc.length)},annotations:Transaction.addToHistory.of(false)});
+  }
+  if(target?.command)document.getElementById(target.command)?.click();
+  else if(target?.previewButton){
+    let frames=0;
+    const replay=()=>{
+      if(!isPreview||current()?.id!==id||workbench.state()?.activeId!==paneId)return;
+      if(replayPreviewButton($('#preview'),target.previewButton)||++frames>=45)return;
+      requestAnimationFrame(replay);
+    };
+    requestAnimationFrame(replay);
+  }
+  return true;
+}
+function focusWritingEditor(){
+  if(isPreview){
+    const preview=$('#preview');
+    preview.tabIndex=-1;
+    preview.focus({preventScroll:true});
+  }else view?.focus();
+}
 async function openExtensionDocument(id,{selection,chapter,object,collection,signal}={}){
  signal?.throwIfAborted();const doc=workspace.documents.find(d=>d.id===id);if(!doc)throw Object.assign(Error(t('文稿不存在。')),{code:'E_NOT_FOUND'});
  let range=selection;if(chapter!==undefined){
@@ -448,15 +536,18 @@ function useViewportMarkdown(doc,length){
   return workspace?.settings?.longDocPlain===true&&documentKind(doc)==='MD'&&length>LONG_MARKDOWN_LIMIT;
 }
 function languageFor(doc){return useViewportMarkdown(doc,doc.text.length)&&markdownParserFor()?longMarkdownLanguage:languageSupport(doc);}
-function activateLanguage(doc){
-  if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
-  const name=doc.name,kind=doc.kind;
-  const editor=view;
-  loadLanguage(doc).then(extension=>{
-    if(!editor||view!==editor||current()?.id!==doc.id||current()?.name!==name||current()?.kind!==kind)return;
+function loadEditorLanguage(doc,editor,alive){
+  if(!editor)return;
+  return loadLanguage(doc).then(extension=>{
+    if(!alive())return;
     const next=useViewportMarkdown(doc,editor.state.doc.length)?longMarkdownLanguage:extension;
     if(languages.get(editor.state)!==next)editor.dispatch({effects:languages.reconfigure(next)});
   }).catch(fail);
+}
+function activateLanguage(doc){
+  if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc)))return;
+  const name=doc.name,kind=doc.kind,editor=view;
+  loadEditorLanguage(doc,editor,()=>view===editor&&current()?.id===doc.id&&current()?.name===name&&current()?.kind===kind);
 }
 function refreshFileType(doc){
   const effects=[languages.reconfigure(languageFor(doc)),completer.reconfigure(projectConfig(workspace,doc)?.config?.editor?.completion===false
@@ -772,16 +863,31 @@ function editorAppearanceExtensions(doc){
  return [EditorView.theme({'.cm-content':{lineHeight:String(editor?.lineHeight||1.8),maxWidth:(editor?.maxWidth||1000)+'px',margin:'0 auto'}}),
   EditorView.editorAttributes.of({style:`--editor-margin-left:${editor?.marginLeft??12}px;--editor-margin-right:${editor?.marginRight??12}px;${editor?.fontFamily?'--editor-document-font:'+fontFamilyCss(editor.fontFamily)+';':''}`})];
 }
+const defaultPreview=doc=>['CSV','VELA','GLY','VODT','PLUGIN','OUTLINE','MAP'].includes(documentKind(doc));
+function documentViewExtensions(doc, preview=false) {
+  const kind=documentKind(doc);
+  return [
+    kind==='CSV'?EditorState.lineSeparator.of('\n'):[],
+    sourceRendering.of(preview&&['OUTLINE','MAP'].includes(kind)?[]:sourceRenderExtensions(doc)),
+    kind==='TXT'?[richTextExtensions(loadFormats(doc)),formatEnv.of(formatEnvironment(doc))]:[],
+    highlightActiveLine(),
+    editorAppearance.of(editorAppearanceExtensions(doc)),
+    scrollPastEndCustom(.35),
+    EditorView.contentAttributes.of({'aria-label':t('文稿正文'),'spellcheck':'false'}),
+  ];
+}
+function makeMirrorState(doc,pane) {
+  const stored=pane?.caret?.docId===doc.id?pane.caret:workspace.editorPositions?.[doc.id];
+  return EditorState.create({doc:doc.text,selection:stored?{
+    anchor:Math.min(doc.text.length,stored.anchor),head:Math.min(doc.text.length,stored.head),
+  }:undefined,extensions:[documentViewExtensions(doc),EditorView.editable.of(false),EditorState.readOnly.of(true)]});
+}
 function makeState(doc){
   const editor=projectConfig(workspace,doc)?.config?.editor,position=workspace.editorPositions?.[doc.id];
-  const csvLineBreak=documentKind(doc)==='CSV'?'\n':null;
   return EditorState.create({doc:doc.text,selection:position?{anchor:Math.min(doc.text.length,position.anchor),head:Math.min(doc.text.length,position.head)}:undefined,extensions:[
-    csvLineBreak?EditorState.lineSeparator.of(csvLineBreak):[],
     projectReadonly.of(EditorState.readOnly.of(projectLocked)),
     history(),
-    aiSuggestionSlot.of(aiSuggestions),
-    sourceRendering.of(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))?[]:sourceRenderExtensions(doc)),
-    documentKind(doc)==='TXT'?[richTextExtensions(loadFormats(doc)),formatEnv.of(formatEnvironment(doc))]:[],
+    documentViewExtensions(doc,isPreview),
     pluginExtras.of(plugins?.extensions()||[]),
     completer.of(editor?.completion===false
     ?[]
@@ -795,18 +901,14 @@ function makeState(doc){
     ...searchKeymap
   ]),
     pluginKeys.of(keymap.of(plugins?.bindings()||[])),
-    highlightActiveLine(),
     paragraphSelection(),
     highlightSelectionMatches(),
     editorSearch(),
-    editorAppearance.of(editorAppearanceExtensions(doc)),
-    scrollPastEndCustom(.35),
-    EditorView.contentAttributes.of({'aria-label':t('文稿正文'),'spellcheck':'false'}),
     EditorView.updateListener.of(update=>{
+  const d=current();
+  if(update.view!==view||d?.id!==doc.id)return;
   if(update.docChanged){
       if(!planningPreview()&&(update.view.hasFocus||update.transactions.some(tr=>tr.isUserEvent('input')||tr.isUserEvent('delete')||tr.isUserEvent('undo')||tr.isUserEvent('redo'))))setSidebar('outline',false);
-      const d=current();
-      if(!d)return;
       if(useViewportMarkdown(d,update.startState.doc.length)!==useViewportMarkdown(d,update.state.doc.length)){
         const editor=update.view;
         queueMicrotask(()=>{if(view===editor&&current()?.id===d.id)activateLanguage(d);});
@@ -814,8 +916,8 @@ function makeState(doc){
       dailyWriting(update);
       const changes=[];
       update.changes.iterChanges((from,to,_a,_b,insert)=>changes.push({from,to,insert:insert.toString()}));
-      documents.changeTree(d,update.state.doc,changes);
-      if(documents.outlineAnchors.entries(d).length)queueMicrotask(()=>{
+      const hasOutlineAnchors=documents.changeTree(d,update.state.doc,changes);
+      if(hasOutlineAnchors)queueMicrotask(()=>{
         if(view&&current()?.id===d.id)view.dispatch({effects:outlineMarksChanged.of(null)});
       });
       if(documentKind(d)!=='CSV'&&indexService&&indexSettings===JSON.stringify(projectWriter(workspace,d))&&indexService.update(update)){
@@ -829,6 +931,7 @@ function makeState(doc){
       if(!statsTimer)statsTimer=setTimeout(()=>{
         statsTimer=null;
         updateStats();
+        if(workbench.visible())workbench.update();
         if(document.body.classList.contains('show-library'))renderDocuments();
       },200);
     }
@@ -837,7 +940,7 @@ function makeState(doc){
       renderFormatTools();
       selectionMenu.changed();
       const range=update.state.selection.main;
-      workspace.editorPositions={...workspace.editorPositions,[workspace.activeId]:{anchor:range.anchor,head:range.head}};
+      workspace.editorPositions={...workspace.editorPositions,[d.id]:{anchor:range.anchor,head:range.head}};
       if(!update.docChanged)updateStats();
     }
   if(update.docChanged&&isPreview&&documentKind(current())==='TEX')texPreview?.changed();
@@ -863,6 +966,7 @@ function migrateConfigs(schedule=true){
 }
 function renderDocuments(){
   migrateConfigs();
+  workbench.update();
   const query=$('#doc-search').value.toLowerCase();
   const allPaths=new Set(workspace.documents.map(documentPath));
   const docs=workspace.documents.filter(d=>!allPaths.has(sidecarTarget(documentPath(d)))&&(!query||documentPath(d).toLowerCase().includes(query)||documentTextInfo(d).includes(query)));
@@ -896,8 +1000,34 @@ function rememberPosition(id,state){
   documents.change(update.doc,update.text);refreshConfigState(update.doc);return true;
 }
 // Editor state keeps the caret but not the viewport offset; remember both across tab changes.
-function rememberScroll(id){if(!view||!id)return;editorScrolls.set(id,{top:view.scrollDOM.scrollTop,left:view.scrollDOM.scrollLeft});while(editorScrolls.size>64)editorScrolls.delete(editorScrolls.keys().next().value);}
-function restoreScroll(id){const saved=editorScrolls.get(id);if(!saved||!view)return;requestAnimationFrame(()=>{if(view&&current()?.id===id){view.scrollDOM.scrollTop=saved.top;view.scrollDOM.scrollLeft=saved.left;}});}
+function rememberScroll(id){
+  if(!view||!id)return;
+  editorScrolls.set(id,{doc:view.state.doc,effect:view.scrollSnapshot()});
+  while(editorScrolls.size>64)editorScrolls.delete(editorScrolls.keys().next().value);
+}
+function restoreScrollSnapshot(snapshot){
+  if(!view||!snapshot||!view.state.doc.eq(snapshot.doc))return false;
+  scrollRestoreEpoch++;
+  view.dispatch({effects:snapshot.effect});
+  return true;
+}
+let scrollRestoreEpoch=0;
+function restoreEditorScroll(id,saved){
+  if(!saved||!view)return;
+  const editor=view,epoch=++scrollRestoreEpoch;
+  const apply=()=>{
+    if(view!==editor||current()?.id!==id||epoch!==scrollRestoreEpoch)return false;
+    editor.scrollDOM.scrollTop=saved.top;
+    editor.scrollDOM.scrollLeft=saved.left;
+    return true;
+  };
+  requestAnimationFrame(()=>{
+    if(!apply())return;
+    // A session restored from disk has a pixel offset. Reapply it once the editor settles its own anchor.
+    editor.requestMeasure({key:restoreEditorScroll,read:()=>null,write:()=>requestAnimationFrame(apply)});
+  });
+}
+function restoreScroll(id){restoreScrollSnapshot(editorScrolls.get(id));}
 /** Opens a document at its stored position (only when no editor state of this session is reused). */
 function restorePosition(doc){
   const value=readPosition(workspace,doc);
@@ -905,10 +1035,43 @@ function restorePosition(doc){
   const at=Math.min(positionOffset(doc.text,value),view.state.doc.length);
   view.dispatch({selection:{anchor:at},effects:EditorView.scrollIntoView(at,{y:'center'}),annotations:Transaction.addToHistory.of(false)});
 }
-function switchDocument(id){
+function rememberWritingView(){
+  const id=workspace.activeId;
+  if(!view||!workbench.visible()||workbench.switching?.()||!workspace.openIds.includes(id))return;
+  writingDisplayModes.set(id,isPreview);
+  const {anchor,head}=view.state.selection.main;
+  const state=workbench.state(),pane=state?.panes.find(pane=>pane.id===state.activeId);
+  if(pane?.docId===id){
+    pane.previewMode=isPreview;
+    writingScrolls.set(pane,{doc:view.state.doc,effect:view.scrollSnapshot()});
+  }
+  workbench.saveView({docId:id,anchor,head,top:view.scrollDOM.scrollTop,left:view.scrollDOM.scrollLeft});
+}
+function restoreWritingView(id){
+  const position=workbench.viewPosition();
+  if(!workbench.visible()||position?.docId!==id)return;
+  const {length}=view.state.doc;
+  view.dispatch({selection:{anchor:Math.min(length,position.anchor),head:Math.min(length,position.head)},annotations:Transaction.addToHistory.of(false)});
+  const state=workbench.state(),pane=state?.panes.find(pane=>pane.id===state.activeId);
+  if(!restoreScrollSnapshot(writingScrolls.get(pane)))restoreEditorScroll(id,position);
+}
+function switchDocument(id,{paneId}={}){
   migrateConfigs();
-  $('#start-page').viewSession?.dispose();
   if(!workspace.documents.some(d=>d.id===id))return;
+  if(view&&session.dirty&&!save())return;
+  if(paneId&&view&&workspace.activeId===id){
+    rememberWritingView();
+    workbench.documentOpened(current(),paneId);
+    restoreWritingView(id);
+    const state=workbench.state(),display=state?.panes.find(pane=>pane.id===state.activeId)?.previewMode;
+    if(typeof display==='boolean'&&display!==isPreview){
+      $(display?'#pane-preview':'#pane-source')?.click();
+      return true;
+    }
+    updateEditorVisibility();
+    return true;
+  }
+  $('#start-page').viewSession?.dispose();
   $('#preview').viewSession?.dispose();
   if(!mapNavigating&&current()?.id!==id)mapTrail=[];
   selectionMenu.hide();$('#preview').odfDispose?.();
@@ -916,25 +1079,36 @@ function switchDocument(id){
   if(view){
     editorStates.delete(workspace.activeId);
     editorStates.set(workspace.activeId,view.state);
-    if(session.dirty&&!save())return;
     if(workspace.activeId!==id){rememberPosition(workspace.activeId,view.state);rememberScroll(workspace.activeId);}
-    while(editorStates.size>8)editorStates.delete(editorStates.keys().next().value);
+    rememberWritingView();
+    while(editorStates.size>8){
+      const protectedIds=new Set(workbench.state()?.panes.map(pane=>pane.docId));
+      editorStates.delete([...editorStates.keys()].find(key=>!protectedIds.has(key)));
+    }
   }
   $('#preview').planningDispose?.();$('#preview').planningDispose=null;pluginUi.mountPlanning(null,null);
   const alreadyOpen=workspace.openIds.includes(id);if(!alreadyOpen)workspace.openIds.push(id);
   workspace.activeId=id;const doc=current();if(!doc)return;if(documentKind(doc)!=='VELA')workspace.settings.lastWritingId=id;workspace.settings.startWithEmptyHome=false;
-  home=false;csvEditor?.reset();$('#start-page').hidden=true;$('#start-page').replaceChildren();isPreview=['CSV','VELA','GLY','VODT','PLUGIN','OUTLINE','MAP'].includes(documentKind(doc));
+  home=false;csvEditor?.reset();$('#start-page').hidden=true;$('#start-page').replaceChildren();isPreview=defaultPreview(doc);
+  workbench.documentOpened(doc,paneId);
+  if(workbench.visible()){
+    const state=workbench.state();
+    isPreview=state?.panes.find(pane=>pane.id===state.activeId)?.previewMode??writingDisplayModes.get(id)??isPreview;
+  }
   // A file operation recreates the view; the kept state (undo history, formats) is reused while the text is unchanged.
   const kept=editorStates.get(id),reused=!!kept&&kept.doc.toString()===doc.text;if(view)view.setState(reused?kept:makeState(doc));else view=new EditorView({state:reused?kept:makeState(doc),parent:$('#editor')});if(!reused)restorePosition(doc);else restoreScroll(id);
+  restoreWritingView(id);
   if(reused){const rendering=isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))?[]:sourceRenderExtensions(doc);const effects=[editorAppearance.reconfigure(editorAppearanceExtensions(doc)),sourceRendering.reconfigure(rendering)];if(rendering.length)effects.push(lineNumberSlot.reconfigure(lineNumberExtensions(doc)));view.dispatch({effects});refreshFileType(doc);}
   if(isPreview&&['OUTLINE','MAP'].includes(documentKind(doc))&&sourceRendering.get(view.state)?.length)view.dispatch({effects:sourceRendering.reconfigure([])});
   activateLanguage(doc);index=null;setFontSize(projectConfig(workspace,doc)?.config?.editor?.fontSize??workspace.settings.fontSize,false);$('#current-name').textContent=doc.name;
   updateEditorVisibility();if(alreadyOpen)renderDocumentSelection();else renderDocuments();updateStats();if(isPreview)renderPreview();scheduleWorkspaceSave();if(pageName!=='write'||document.body.dataset.page!=='write')showView('write');else sidebars.update();plugins?.emit('switch-file',plugins.activeFile);
+  return true;
 }
 function closeDocument(id){
   if(session.dirty&&!save())return;if(workspace.activeId!==id)rememberPosition(id,editorStates.get(id));
   const position=workspace.openIds.indexOf(id);if(position<0)return;
   workspace.openIds=workspace.openIds.filter(open=>open!==id);
+  writingDisplayModes.delete(id);
   if(workspace.activeId===id){if(workspace.openIds.length)switchDocument(workspace.openIds[Math.min(position,workspace.openIds.length-1)]);else showHome();}else{renderDocuments();save();}
 }
 function updateGlossaryPanel(){
@@ -971,27 +1145,66 @@ function updateEditorVisibility(){
     detail.setAttribute('aria-label',detail.planningOriginal.label);
     delete detail.planningOriginal;
   }
-  renderDisplayOptions();const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current());document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
+  renderDisplayOptions();
+  workbench.update();
+  windowMenu.update();
+  const split=workspace.settings.splitPreview&&innerWidth>=1000&&isPreview&&!home&&!isComponentDocument(current())&&!workbench.visible();document.body.classList.toggle('split-preview',!!split);$('#markdown-tools').hidden=home||isPreview&&!split||documentKind(current())!=='MD';document.querySelectorAll('#markdown-tools button').forEach(button=>button.disabled=home||documentKind(current())!=='MD');$('#editor').hidden=home||isPreview&&!split;$('#preview').hidden=home||!isPreview;refreshFormatEnvironment();renderFormatTools();layoutShell();
   for(const id of ['search-editor','outline-toggle','focus-toggle','export-doc','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])$('#'+id).disabled=home;
   for(const id of ['search-editor','quick-top','quick-bottom','quick-chapter-top','quick-chapter-bottom','append-chapter','locate-chapter','export-chapters'])if(planning)$('#'+id).disabled=true;$('#add-glossary').disabled=home||isPreview||pageName!=='write';
   if(home){$('#quick-undo').disabled=true;$('#quick-redo').disabled=true;}
-  updateAiAssistant();
 }
-// AI assistant (docs/AI-ASSIST.md): nothing is loaded until it is enabled in settings.
-let aiAssistant=null;
-function updateAiAssistant(){
-  if(aiAssistant){aiAssistant.update();return;}
-  if(!workspace?.settings.ai?.enabled)return;
-  loadAiAssistant().then(module=>{aiAssistant??=module.createAiAssistant(withState({current,documentKind,openModal,openSettings:openAiSettings,save,toast,fail,projectService:()=>projects,locked:()=>projectLocked,chapters:doc=>doc===current()?ensureIndex().sections:Writer.buildIndex(doc.text,projectWriter(workspace,doc),chapterMatcher(projectWriter(workspace,doc))).sections,installSuggestion:extension=>{aiSuggestions=extension;view?.dispatch({effects:aiSuggestionSlot.reconfigure(extension)});}}));aiAssistant.update();}).catch(fail);
+const workbenchActions=document.createElement('div');
+workbenchActions.className='display-options workbench-actions';
+$('.file-rowbar').append(workbenchActions);
+function displayModeButtons(doc,preview,copy=false){
+  const kind=documentKind(doc);
+  const target=id=>copy?`data-pane-mirror-action="${id}" tabindex="-1"`:`id="${id}"`;
+  const format=kind==='OUTLINE'?'PCS':kind==='MAP'?'VLMP':kind==='MD'?'Markdown':kind==='TXT'?t('文本'):kind;
+  return `<button ${target('pane-format')} data-format title="${t('选择文件类型')}">${format}</button>`+
+    ['source','preview'].map((mode,index)=>{
+      const label=t(index?'预览':'源码');
+      return `<button ${target('pane-'+mode)} data-display="${mode}" title="${label}" aria-label="${label}" class="${!!index===preview?'selected':''}">${icon(index?'preview':'code')}</button>`;
+    }).join('')+(native&&kind==='HTML'&&preview?`<button ${target('pane-native-html')} data-native-html title="${t('在独立页面中调试 HTML')}" aria-label="${t('独立预览')}">${icon('external')}</button>`:'');
 }
-/** Opens Settings at the AI assistant section. */
-function openAiSettings(){
-  return showSettings('ai');
+function mirrorTools(doc,preview){
+  const kind=documentKind(doc);
+  const id=preview?null:kind==='MD'?'markdown-tools':richTextEnabled(doc)?'format-tools':null;
+  const tool=id?document.getElementById(id)?.cloneNode(true):null;
+  if(tool){
+    tool.hidden=false;tool.removeAttribute('id');
+    for(const button of tool.querySelectorAll('button[id]')){
+      button.dataset.paneMirrorAction=button.id;
+      button.removeAttribute('id');
+      button.tabIndex=-1;
+      button.disabled=false;
+    }
+    for(const element of tool.querySelectorAll('[id]'))element.removeAttribute('id');
+  }
+  return `<div class="document-tools-scroll">${tool?.outerHTML||''}</div><div class="display-options">${displayModeButtons(doc,preview,true)}</div>`;
 }
 function renderDisplayOptions(){
-  const doc=current();$('#display-options').hidden=home||!doc;if(!doc)return;
-  const kind=documentKind(doc);$('#display-options').innerHTML=`<button data-format title="${t('选择文件类型')}">${kind==='OUTLINE'?'PCS':kind==='MAP'?'VLMP':kind==='MD'?'Markdown':kind==='TXT'?t('文本'):kind}</button><button data-display="source" title="${t('源码')}" aria-label="${t('源码')}" class="${!isPreview?'selected':''}">${icon('code')}</button><button data-display="preview" title="${t('预览')}" aria-label="${t('预览')}" class="${isPreview?'selected':''}">${icon('preview')}</button>${native&&kind==='HTML'&&isPreview?`<button data-native-html title="${t('在独立页面中调试 HTML')}" aria-label="${t('独立预览')}">${icon('external')}</button>`:''}`;
+  const doc=current(),options=$('#display-options');
+  const show=pageName==='write'&&!home&&!!doc;
+  options.hidden=!show;
+  workbenchActions.hidden=!show;
+  if(!show)return;
+  options.innerHTML=displayModeButtons(doc,isPreview);
+  const button=(attrs,label,glyph)=>`<button type="button" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${icon(glyph)}</button>`;
+  const label=say('新增窗口','Add window');
+  const slots=workbench.configured().quickSlots;
+  const html=button('id="workbench-add" data-workbench-add aria-keyshortcuts="Control+Alt+W"',label+' (Ctrl+Alt+W)','add')+
+    (slots.leading?button('data-workbench-quick="leading"',say('打开上方或左侧参考页','Open top or left reference pages'),'chevronUp'):'')+
+    (slots.trailing?button('data-workbench-quick="trailing"',say('打开下方或右侧参考页','Open bottom or right reference pages'),'chevronDown'):'');
+  if(workbenchActions.rendered!==html)workbenchActions.innerHTML=workbenchActions.rendered=html;
 }
+workbenchActions.addEventListener('mousedown',event=>{
+  if(event.target.closest('[data-workbench-quick]'))event.preventDefault();
+});
+workbenchActions.onclick=event=>{
+  if(event.target.closest('[data-workbench-add]')){workbench.add();return;}
+  const quick=event.target.closest('[data-workbench-quick]');
+  if(quick)workbench.toggleQuick(quick.dataset.workbenchQuick).catch(fail);
+};
 $('#display-options').onclick=e=>{
   if(e.target.closest('[data-native-html]')){openNativeHtml();return;}
   const mode=e.target.closest('[data-display]');
@@ -1004,6 +1217,8 @@ $('#display-options').onclick=e=>{
     $('#preview').planningDispose=null;
     pluginUi.mountPlanning(null,null);
     isPreview=mode.dataset.display==='preview';
+    const state=workbench.state(),pane=state?.panes.find(pane=>pane.id===state.activeId);
+    if(pane)pane.previewMode=isPreview;
     if(['OUTLINE','MAP'].includes(documentKind(current())))view.dispatch({effects:sourceRendering.reconfigure(isPreview?[]:sourceRenderExtensions(current()))});
     updateEditorVisibility();
     if(isPreview)renderPreview();else{
@@ -1021,10 +1236,186 @@ $('#display-options').onclick=e=>{
     });
   }
 };
+function presentWindowMenu(kind,id,caption,html,origin){
+  const group=workbench.activeGroupId(),focused=document.activeElement;
+  const anchor=()=>kind==='pane'?workbench.paneMenuAnchor(id):workbench.groupMenuAnchor(id);
+  return windowMenu.open({caption,html,origin,anchor,
+    valid:()=>pageName==='write'&&!home&&!document.body.classList.contains('focus')&&workbench.activeGroupId()===group&&
+      (kind==='pane'?workbench.state()?.panes.some(pane=>pane.id===id):!!workbench.groupState(id)),
+    returnFocus:()=>origin?(anchor()?.element||origin.element):focused,
+  });
+}
+function confirmWindowClose(action,message,run){
+  openModal(action,`<p>${esc(message)}</p>`,run,{label:action,destructive:true});
+}
+function cancelWritingPicker(){
+  const focused=document.activeElement?.closest('.writing-file-picker:not([hidden])')?.closest('[data-writing-window-pane]');
+  const id=focused?.dataset.writingWindowPane;
+  if(!workbench.cancelPicker(id))return false;
+  if(id&&id!==workbench.state()?.activeId)workbench.paneMenuAnchor(id)?.element.focus({preventScroll:true});
+  return true;
+}
+function openPaneMenu(id,origin){
+  const state=workbench.state(),pane=state?.panes.find(pane=>pane.id===id);
+  if(!pane||home||pageName!=='write')return;
+  const doc=workspace.documents.find(item=>item.id===pane.docId);
+  const split=workbench.paneSplit(id);
+  const percent=split?Math.round((split.second?1-split.ratio:split.ratio)*100):50;
+  const slots=state.panes.map((item,index)=>{
+    const other=workspace.documents.find(doc=>doc.id===item.docId)?.name||say('选择文件','Choose a file');
+    const label=item===pane?say('当前位置','Current position'):say(`与 ${other} 交换`,`Swap with ${other}`);
+    return `<option value="${index}" ${item===pane?'selected':''}>${esc(label)}</option>`;
+  }).join('');
+  const shareLabel=split?.axis==='vertical'?say('高度占比（%）','Height share (%)'):say('宽度占比（%）','Width share (%)');
+  const body=presentWindowMenu('pane',id,doc?.name||say('窗口','Window'),`<div class="workbench-menu-actions">
+    <button type="button" data-pane-change>${say('切换文件','Change file')}</button>
+    ${pane.floating||workbench.available()?`<button type="button" data-pane-float>${pane.floating?say('恢复平铺','Tile window'):say('悬浮窗口','Float window')}</button>`:''}
+    ${state.panes.length>1&&state.mode!=='single'?`<details class="workbench-menu-details" data-pane-layout>
+      <summary>${say('位置与占比','Position and share')}</summary>
+      <label>${say('窗口位置','Window position')}<select name="position">${slots}</select></label>
+      ${split?`<label>${shareLabel}<input name="share" type="number" min="25" max="75" step="1" required value="${percent}"></label>`:''}
+      <button type="submit" class="primary" data-pane-apply>${say('应用','Apply')}</button>
+    </details><button type="button" data-pane-close>${say('关闭窗口…','Close window…')}</button>`:''}
+    </div>`,origin);
+  if(!body)return;
+  body.onsubmit=event=>{
+    event.preventDefault();
+    const values=new FormData(body);
+    if(!values.has('position'))return;
+    windowMenu.close();
+    workbench.setPanePosition(id,Number(values.get('position')));
+    if(split&&values.has('share')){
+      const destination=workbench.paneSplit(id);
+      const share=Number(values.get('share'))/100;
+      if(destination&&Number.isFinite(share))workbench.resize(destination.second?1-share:share,destination.path);
+    }
+  };
+  body.querySelector('[data-pane-change]').onclick=()=>{
+    windowMenu.close();workbench.choose(id);
+    $(`[data-writing-window-pane="${CSS.escape(id)}"] .writing-file-picker:not([hidden]) select`)?.focus({preventScroll:true});
+  };
+  const float=body.querySelector('[data-pane-float]');
+  if(float)float.onclick=()=>{windowMenu.close();workbench.toggleFloat(id);};
+  const close=body.querySelector('[data-pane-close]');
+  if(close)close.onclick=()=>confirmWindowClose(say('关闭窗口','Close window'),say('关闭后可从文件栏重新打开文稿。','Reopen the document from the file bar after closing.'),()=>workbench.close(id));
+}
+function openGroupMenu(id,origin){
+  const state=workbench.groupState(id);
+  if(!state||home||pageName!=='write')return;
+  const project=workbench.project();
+  const config=workbench.configured();
+  const action=(id,label)=>`<button type="button" data-workbench-action="${id}">${esc(label)}</button>`;
+  const modes=['single',...workbenchLayouts];
+  const panes=state.panes.map(pane=>{
+    const name=workspace.documents.find(doc=>doc.id===pane.docId)?.name||say('选择文件','Choose a file');
+    return `<button type="button" data-workbench-pane="${esc(pane.id)}" ${pane.id===state.activeId?'aria-current="true"':''}><span>${esc(name)}</span>${pane.floating?`<small>${say('悬浮','Floating')}</small>`:''}</button>`;
+  }).join('');
+  const body=presentWindowMenu('group',id,state.name||say('窗口组','Window group'),`<div class="workbench-menu-actions">${[
+      ['add',say('新增窗口','Add pane')],['cycle',say('切换布局','Cycle layouts')],
+      ['maximize',state.maximized?say('恢复窗口','Restore panes'):say('最大化活动窗口','Maximize active pane')],
+      ['temporary',say('临时工作台','Temporary workbench')],
+    ].map(([id,label])=>action(id,label)).join('')}
+    <details class="workbench-menu-details"><summary>${say('窗口列表','Windows')}</summary>${panes}</details>
+    <label>${say('窗口布局','Window layout')}<select data-workbench-mode>${modes.map(mode=>`<option value="${mode}" ${state.mode===mode?'selected':''}>${workbenchLayoutName(mode)}</option>`).join('')}</select></label>
+    ${Object.keys(config.presets).length?`<label>${say('工作台预设','Workbench presets')}<select data-workbench-preset><option value="">${say('选择预设','Choose a preset')}</option>${Object.entries(config.presets).map(([id,preset])=>`<option value="${esc(id)}">${esc(preset.name||id)}</option>`).join('')}</select></label>`:''}
+    ${action('save',state.presetId?say('编辑预设…','Edit preset…'):say('保存为预设…','Save as preset…'))}${action('rename',say('重命名窗口组…','Rename group…'))}${action('closeGroup',say('关闭窗口组…','Close group…'))}${action('edit',say('编辑 .vela 工作台配置','Edit .vela workbench settings'))}
+    ${project&&!project.global?`<label class="workbench-menu-checkbox"><input type="checkbox" data-workbench-automatic ${workbench.automatic()?'checked':''}>${say('启用此作品的开屏预设和快捷键','Enable startup preset and shortcuts for this work')}</label>`:''}</div>`,origin);
+  if(!body)return;
+  body.onsubmit=event=>event.preventDefault();
+  body.querySelector('[data-workbench-mode]').onchange=event=>{windowMenu.close();if(workbench.switchGroup(state.id)!==false)workbench.setLayout(event.target.value);};
+  const presets=body.querySelector('[data-workbench-preset]');
+  if(presets)presets.onchange=event=>{const id=event.target.value;if(id){windowMenu.close();if(workbench.switchGroup(state.id)!==false)workbench.openPreset(id).catch(fail);}};
+  const automatic=body.querySelector('[data-workbench-automatic]');
+  if(automatic)automatic.onchange=()=>workbench.setAutomatic(automatic.checked);
+  for(const item of body.querySelectorAll('[data-workbench-pane]'))item.onclick=()=>{
+    windowMenu.close();
+    if(workbench.switchGroup(state.id)!==false)workbench.activate(item.dataset.workbenchPane);
+  };
+  const actions={
+    add:()=>{if(workbench.switchGroup(state.id)!==false)workbench.add();},
+    cycle:()=>{if(workbench.switchGroup(state.id)!==false)workbench.cycle();},
+    maximize:()=>{if(workbench.switchGroup(state.id)!==false)workbench.maximize();},
+    temporary:workbench.toggleTemporary,
+    save:()=>saveWorkbenchPreset(state.id),edit:editWorkbenchConfig,
+    rename:()=>openModal(say('重命名窗口组','Rename window group'),`<label>${say('名称','Name')}<input name="name" maxlength="80" required value="${esc(state.name||'')}"></label>`,form=>{
+      if(state.presetId)saveWorkbenchGroup(state.id,form.get('name'),null);
+      else workbench.renameGroup(state.id,form.get('name'));
+    }),
+    closeGroup:()=>confirmWindowClose(say('关闭窗口组','Close window group'),say('组内文稿可从文件栏重新打开。','Documents in this group can be reopened from the file bar.'),()=>workbench.closeGroup(state.id)),
+  };
+  for(const item of body.querySelectorAll('[data-workbench-action]'))item.onclick=()=>{
+    const run=actions[item.dataset.workbenchAction];
+    windowMenu.close();
+    try{Promise.resolve(run()).catch(fail);}catch(error){fail(error);}
+  };
+}
+function workbenchConfigTarget(){
+  const project=workbench.project();
+  if(project&&!project.global){
+    if(project.error||project.warning)throw Error(t('配置无效，请切换源码修复。'));
+    return project;
+  }
+  const folder=parentPath(documentPath(current())),path=folder?folder+'/.vela':'.vela';
+  const existing=workspace.documents.find(doc=>documentPath(doc)===path);
+  if(existing)return {doc:existing,folder,rawConfig:parseVela(existing.text)};
+  const rawConfig=createVela(folder?basename(folder):t('工作区'));
+  const doc=newDocument('.vela',velaText(rawConfig));
+  doc.path=path;
+  return {doc,folder,rawConfig,isNew:true};
+}
+function editWorkbenchConfig(){
+  const target=workbenchConfigTarget();
+  if(target.isNew)return addDocument(target.doc);
+  switchDocument(target.doc.id);
+}
+function saveWorkbenchGroup(groupId,name,startup){
+  const state=workbench.groupState(groupId);
+  if(!state)return;
+  const target=workbenchConfigTarget(),base=target.rawConfig;
+  const byId=new Map(workspace.documents.map(doc=>[doc.id,doc]));
+  const panePages=pane=>[...new Set([pane.docId,...pane.tabs])].map(id=>byId.get(id)).filter(Boolean).map((doc,index)=>{
+    const full=documentPath(doc),prefix=target.folder?target.folder+'/':'';
+    const page={id:`page-${index+1}`,path:full.startsWith(prefix)?full.slice(prefix.length):full};
+    if(!full.startsWith(prefix))page.workspaceRoot=true;
+    return page;
+  });
+  const panes=state.panes.map(pane=>{
+    const pages=panePages(pane);
+    return {id:pane.id,pages,selected:pages[0]?.id,floating:pane.floating,position:pane.position};
+  });
+  const source={version:1,...base.extensions?.[WORKBENCH_EXTENSION]};
+  const id=state.presetId&&Object.hasOwn(source.presets||{},state.presetId)?state.presetId:'preset-'+crypto.randomUUID();
+  const tree=state.tree?workbenchSourceTree(state.tree,panes):null;
+  const preset={name:String(name).trim(),layout:state.mode==='single'?(panes.length>1?'master':'tabs'):state.mode,
+    ...(tree?{tree}:{panes}),focus:state.activeId,ratio:state.ratio};
+  if(!preset.name)throw Error(say('请输入预设名称。','Enter a preset name.'));
+  source.presets={...source.presets,[id]:preset};
+  if(startup===true)source.startup={preset:id,restoreSessionFirst:false};
+  if(startup===false&&source.startup?.preset===id)delete source.startup;
+  const text=velaText(withWorkbench(base,source));
+  if(target.isNew){
+    target.doc.text=text;workspace.documents.push(target.doc);documents.register(target.doc);preparePaths(workspace);
+  }else if(target.doc===current())view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text}});
+  else {documents.change(target.doc,text,[],{important:true});editorStates.delete(target.doc.id);}
+  if(!save())throw Error(t('保存失败'));
+  workbench.refreshProject(current());
+  workbench.markPreset(state.id,id,preset.name);
+  if(startup===true)workbench.setAutomatic(true);
+  renderDocuments();
+  updateEditorVisibility();
+  toast(say('工作台预设已保存','Workbench preset saved'));
+}
+function saveWorkbenchPreset(groupId){
+  const state=workbench.groupState(groupId);
+  if(!state||home||pageName!=='write')return;
+  const startup=workbench.configured().startup?.preset===state.presetId&&!!state.presetId;
+  openModal(say('保存工作台预设','Save workbench preset'),`<label>${say('预设名称','Preset name')}<input name="name" required maxlength="80" autofocus value="${esc(state.name||'')}"></label><label><input name="startup" type="checkbox" ${startup?'checked':''}>${say('在本机进入此作品时打开此预设','Open this preset when entering this work on this device')}</label>`,form=>saveWorkbenchGroup(state.id,form.get('name'),form.has('startup')));
+}
 function showHome(){
   $('#preview').viewSession?.dispose();csvEditor?.dispose();
   if(view){
     if(session.dirty&&!save())return;
+    rememberWritingView();
     $('#preview').planningDispose?.();
     $('#preview').planningDispose=null;
     pluginUi.mountPlanning(null,null);
@@ -1034,6 +1425,7 @@ function showHome(){
     view.destroy();
     view=null;
   }
+  workbench.leave();
   ui.close();selectionMenu.hide();$('#preview').planningDispose?.();$('#preview').planningDispose=null;pluginUi.mountPlanning(null,null);$('#preview').odfDispose?.();document.body.classList.remove('focus');
   workspace.activeId=null;home=true;isPreview=false;index=null;$('#current-name').textContent=t('启动页');$('#start-page').hidden=false;$('#start-page').dataset.panel='actions';updateEditorVisibility();const rendered=renderHome();renderDocuments();updateStats();showView('write');setSidebar('outline',false);save();plugins?.emit('switch-file',null);return rendered;
 }
@@ -1165,16 +1557,25 @@ function linkOutlineSelection(){
  const select=$('#dialog-body [name=outline]'),nodes=$('#dialog-body [name=node]'),refresh=()=>nodes.innerHTML=Object.entries(sources[Number(select.value)].value.nodes).map(([id,n])=>`<option value="${esc(id)}">${esc(n.title)}</option>`).join('');select.onchange=refresh;refresh();
 }
 let previewRevision=0;
-async function renderPreview(){const revision=++previewRevision;$('#preview').viewSession?.dispose();csvEditor?.dispose();
-  $('#preview').odfDispose?.();
-  $('#preview').planningDispose?.();$('#preview').planningDispose=null;pluginUi.mountPlanning(null,null);
-  $('#preview').classList.toggle('velaodt-preview',documentKind(current())==='VODT');
-  if(isComponentDocument(current())){
-    const doc=current();
-    renderComponentDocument({root:$('#preview'),doc,manage:showPlugins,exportText,exportBinary,onChange:text=>{
-      if(projectLocked||current()!==doc||!isPreview)throw Error(t('请先打开当前文稿再编辑。'));
+async function renderPreview({root=$('#preview'),mirror=null}={}){
+  const active=!mirror,revision=active?++previewRevision:0,doc=mirror?.doc??current();
+  if(!doc)return;
+  const kind=documentKind(doc);
+  const alive=()=>active?revision===previewRevision&&current()===doc&&isPreview:mirror.alive();
+  const retry=()=>renderPreview({root,mirror});
+  const editable=()=>active&&alive()&&!projectLocked;
+  root.viewSession?.dispose();
+  root.odfDispose?.();
+  root.planningDispose?.();
+  root.planningDispose=null;
+  if(active){csvEditor?.dispose();csvEditor=null;pluginUi.mountPlanning(null,null);}
+  root.classList.toggle('velaodt-preview',kind==='VODT');
+  if(isComponentDocument(doc)){
+    renderComponentDocument({root,doc,manage:showPlugins,exportText,exportBinary,onChange:text=>{
+      if(!editable())throw Error(t('请先打开当前文稿再编辑。'));
       view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text},userEvent:'input.richtext'});
     },onCopy:text=>{
+      if(!editable())return;
       // i18n-data: file names, matching text and editable defaults stay as written
       const dot=doc.name.lastIndexOf('.'),copy=newDocument(doc.name.slice(0,dot)+'-可编辑副本'+doc.name.slice(dot),text);
       if(documentKind(doc)==='PLUGIN'){
@@ -1186,27 +1587,31 @@ async function renderPreview(){const revision=++previewRevision;$('#preview').vi
     return;
   }
 
-  if(documentKind(current())!=='TEX')texPreview?.dispose();
-  $('#preview').className='markdown';
-  if(documentKind(current())==='VELA'){renderVela();return;}
-  const previewDoc=current();
-  if((['MD','OUTLINE','MAP'].includes(documentKind(previewDoc))&&!md)||(documentKind(previewDoc)==='GLY'&&!glossaryView)||(documentKind(previewDoc)==='HTML'&&!native&&!htmlPreview)){
-    chunkLoading($('#preview'));
+  if(active&&kind!=='TEX')texPreview?.dispose();
+  root.className='markdown';
+  if(kind==='VELA'){if(active)renderVela();else root.textContent=doc.text;return;}
+  if((['MD','OUTLINE','MAP'].includes(kind)&&!md)||(kind==='GLY'&&!glossaryView)||(kind==='HTML'&&(!native||!active)&&!htmlPreview)){
+    chunkLoading(root);
     try{
-      if(['MD','OUTLINE','MAP'].includes(documentKind(previewDoc)))await ensureMarkdown();
-      else if(documentKind(previewDoc)==='GLY')glossaryView=await loadGlossaryView();
+      if(['MD','OUTLINE','MAP'].includes(kind))await ensureMarkdown();
+      else if(kind==='GLY')glossaryView=await loadGlossaryView();
       else ({htmlPreview}=await loadHtmlPreview());
-    }catch(error){if(revision===previewRevision&&current()===previewDoc&&isPreview)chunkFailure($('#preview'),error,renderPreview);return;}
-    if(revision!==previewRevision||current()!==previewDoc||!isPreview)return;
+    }catch(error){if(alive())chunkFailure(root,error,retry);return;}
+    if(!alive())return;
   }
-  if(['OUTLINE','MAP'].includes(documentKind(current()))){
-    const doc=current(),loader=documentKind(doc)==='OUTLINE'?loadOutlineView:loadMapView;
-    chunkLoading($('#preview'));
-    loader().then(module=>{
-      if(current()!==doc||!isPreview||revision!==previewRevision)return;
-      $('#preview').planningDispose?.();
-      pluginUi.mountPlanning(null,null);
-      (module.renderOutline||module.renderMap)({root:$('#preview'),doc,escape:esc,uiHost:pluginUi,files:[...workspace.documents.map(d=>({path:documentPath(d),name:d.name,kind:documentKind(d)})),...(workspace.entries||[]).filter(e=>!e.directory&&!workspace.documents.some(d=>documentPath(d)===e.path)).map(e=>({path:e.path,name:basename(e.path),kind:fileKind(e.path)}))],writeLinkedText:async(path,text,expected)=>{
+  if(['OUTLINE','MAP'].includes(kind)){
+    const loader=kind==='OUTLINE'?loadOutlineView:loadMapView;
+    chunkLoading(root);
+    return loader().then(module=>{
+      if(!alive())return;
+      root.planningDispose?.();
+      if(active)pluginUi.mountPlanning(null,null);
+      const loadedPaths=new Set(workspace.documents.map(documentPath));
+      const files=[...workspace.documents.map(d=>({path:documentPath(d),name:d.name,kind:documentKind(d)})),
+        ...(workspace.entries||[]).filter(entry=>!entry.directory&&!loadedPaths.has(entry.path))
+          .map(entry=>({path:entry.path,name:basename(entry.path),kind:fileKind(entry.path)}))];
+      (module.renderOutline||module.renderMap)({root,doc:active?doc:{...doc},escape:esc,uiHost:active?pluginUi:null,files,writeLinkedText:async(path,text,expected)=>{
+        if(!editable())throw Error(t('请先打开当前文稿再编辑。'));
         const linked=workspace.documents.find(d=>documentPath(d)===path);
         if(!linked||linked.text!==expected)throw Error(t('文稿已变化，请重新选择。'));
         documents.change(linked,text);
@@ -1216,6 +1621,7 @@ async function renderPreview(){const revision=++previewRevision;$('#preview').vi
         await hydratePlanningDocuments({paths:[path]});
         return workspace.documents.find(d=>documentPath(d)===path)?.text;
       },onOpenGlossary:async(path,entry)=>{
+        if(!active)return;
         await hydratePlanningDocuments({paths:[path]});
         const target=workspace.documents.find(d=>documentPath(d)===path);
         if(!target)throw Error(t('文件不存在'));
@@ -1231,15 +1637,16 @@ async function renderPreview(){const revision=++previewRevision;$('#preview').vi
           return {name:value.name||linked.name,summary:value.info?.summary||''};
         }
         return {name:linked.name,summary:linked.text.slice(0,180)};
-      },config:projectConfig(workspace,doc)?.config?.formats,getAnchorValue:()=>documentKind(doc)==='OUTLINE'?documents.outlineAnchors.open(doc):null,onJump:node=>jumpOutlineAnchor(node).catch(fail),onHistoryChange:()=>{
+      },config:projectConfig(workspace,doc)?.config?.formats,getAnchorValue:()=>kind==='OUTLINE'?documents.outlineAnchors.open(doc):null,onJump:active?node=>jumpOutlineAnchor(node).catch(fail):undefined,onHistoryChange:active?()=>{
         updateStats();
         extensionContext.changed();
-      },onContextChange:()=>extensionContext.changed(),onInfoDirectory:()=>mapDirectory.showDirectory(),onInfoLabels:()=>mapDirectory.showLabels(),nodeDrafts:workspace.outlineNodeDrafts||=( {} ),onDraftChange:()=>save(),onSave:async text=>{
-        if(current()!==doc||projectLocked)throw Error(t('请先保存当前文稿。'));
+      }:undefined,onContextChange:active?()=>extensionContext.changed():undefined,onInfoDirectory:active?()=>mapDirectory.showDirectory():undefined,onInfoLabels:active?()=>mapDirectory.showLabels():undefined,nodeDrafts:active?(workspace.outlineNodeDrafts||={}):undefined,onDraftChange:active?()=>save():undefined,onSave:async text=>{
+        if(!editable())throw Error(t('请先保存当前文稿。'));
         view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text},userEvent:'input.planning'});
         if(documentKind(doc)==='OUTLINE')documents.outlineAnchors.accept(doc,text);
         if(!save())throw Error(t('保存失败'));
-      },onBack:mapTrail.length?mapBack:null,breadcrumbs:mapTrail.map(id=>workspace.documents.find(d=>d.id===id)?.name||''),exportText,exportBinary,onOpen:async path=>{
+      },onBack:active&&mapTrail.length?mapBack:null,breadcrumbs:active?mapTrail.map(id=>workspace.documents.find(d=>d.id===id)?.name||''):[],exportText,exportBinary,onOpen:async path=>{
+        if(!active)return;
         await hydratePlanningDocuments({paths:[path]});
         if(current()!==doc)return;
         const target=workspace.documents.find(d=>documentPath(d)===path);
@@ -1265,16 +1672,15 @@ async function renderPreview(){const revision=++previewRevision;$('#preview').vi
         }else toast(t('文件不存在'));
       },markdown:text=>sanitize(md.render(text)),notify:toast});
     }).catch(error=>{
-      if(revision===previewRevision&&current()===doc&&isPreview)chunkFailure($('#preview'),error,renderPreview);
+      if(alive())chunkFailure(root,error,retry);
     });
-    return;
   }
-  if(documentKind(current())==='GLY'){
-    const doc=current();
+  if(kind==='GLY'){
     const {renderGlossary}=glossaryView;
     let expected=doc.text;
-    renderGlossary({root:$('#preview'),doc,escape:esc,onCopy:copyText,notify:toast,onSave:text=>{
+    renderGlossary({root,doc:active?doc:{...doc},escape:esc,onCopy:copyText,notify:toast,onSave:text=>{
       if(text===expected)return;
+      if(!active)throw Error(t('请先打开当前文稿再编辑。'));
       if(projectLocked||!workspace.documents.includes(doc)||doc.text!==expected)throw Error(t('文稿已变化，请重新预览。'));
       if(current()===doc&&view)view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text},userEvent:'input.glossary'});else{
         const kept=editorStates.get(doc.id);
@@ -1286,67 +1692,71 @@ async function renderPreview(){const revision=++previewRevision;$('#preview').vi
     }});
     return;
   }
-  const kind=documentKind(current()),text=view.state.doc.toString();$('#preview').classList.toggle('plain-preview',kind==='TXT');$('#preview').classList.toggle('csv-preview',kind==='CSV');$('#preview').classList.toggle('html-preview',kind==='HTML');
+  const text=active?view.state.doc.toString():doc.text;
+  root.classList.toggle('plain-preview',kind==='TXT');root.classList.toggle('csv-preview',kind==='CSV');root.classList.toggle('html-preview',kind==='HTML');
   if(kind==='CSV'){
-    const doc=current();
-    if(csvEditor)csvEditor.render();
-    else import('./csv-editor.mjs').then(({CsvEditor})=>{
-      if(!isPreview||current()!==doc||revision!==previewRevision)return;
-      csvEditor=new CsvEditor({root:$('#preview'),doc:current,source:()=>view.state.doc.toString(),
-        readOnly:()=>projectLocked||view.state.readOnly,escape:esc,openModal,save:scheduleWorkspaceSave,fail,language:()=>workspace.settings.language,
+    return import('./csv-editor.mjs').then(({CsvEditor})=>{
+      if(!alive())return;
+      const pane=new CsvEditor({root,doc:active?current:()=>doc,source:()=>active?view.state.doc.toString():text,
+        readOnly:()=>!editable()||view.state.readOnly,escape:esc,openModal,save:scheduleWorkspaceSave,fail,language:()=>workspace.settings.language,
         sourceMode:offset=>{
+        if(!active)return;
         if(isPreview)togglePreview();
         if(Number.isInteger(offset))view.dispatch({selection:{anchor:Math.min(offset,view.state.doc.length)},scrollIntoView:true});
         view.focus();
       },undo:()=>{
-        undo(view);
-        csvEditor.render();
+        if(active){undo(view);pane.render();}
       },redo:()=>{
-        redo(view);
-        csvEditor.render();
+        if(active){redo(view);pane.render();}
       },change:changes=>{
+        if(!editable())return;
         if(changes.length)view.dispatch({changes,userEvent:'input.csv'});
         updateStats();
       }});
-      csvEditor.render();
-    }).catch(fail);
-    return;
+      if(active)csvEditor=pane;
+      else root.paneDispose=()=>pane.dispose();
+      pane.render();
+    }).catch(error=>{if(alive())chunkFailure(root,error,retry);});
   }
   if(kind==='HTML'){
-    const frame=document.createElement('iframe');frame.title=t('HTML 文件预览');frame.setAttribute('sandbox','');frame.setAttribute('referrerpolicy','no-referrer');$('#preview').replaceChildren(frame);
-    if(native){
+    const frame=document.createElement('iframe');frame.title=t('HTML 文件预览');frame.setAttribute('sandbox','');frame.setAttribute('referrerpolicy','no-referrer');root.replaceChildren(frame);
+    if(native&&active){
       if(!save()){frame.remove();return;}
       transport('previewHtml',{path:documentPath(current()),embedded:true,dark:workspace.settings.dark,fontSize:textFontSize}).then(src=>{
-        if(!frame.isConnected||!isPreview)return;
+        if(!frame.isConnected||!alive())return;
         const url=new URL(src);if(url.origin!=='https://wenzhou-preview.local')throw new Error(t('HTML 预览地址无效。'));frame.src=url.href;
-      }).catch(error=>{if(frame.isConnected){frame.remove();$('#preview').textContent=t(error.message);}});
+      }).catch(error=>{if(frame.isConnected){frame.remove();root.textContent=t(error.message);}});
     }else frame.srcdoc=htmlPreview(text,{dark:workspace.settings.dark,fontSize:textFontSize});return;
   }
   if(kind==='TEX'){
-    const doc=current();
-    if(texPreview){texPreview.mount($('#preview'),doc);return;}
-    ensureTexPreview().then(preview=>{if(current()?.id===doc.id)preview.mount($('#preview'),doc);}).catch(error=>{if(current()?.id===doc.id)chunkFailure($('#preview'),error,()=>renderPreview());});
-    return;
+    if(active&&texPreview){texPreview.mount(root,doc);return;}
+    if(active)return ensureTexPreview().then(preview=>{if(alive())preview.mount(root,doc);}).catch(error=>{if(alive())chunkFailure(root,error,retry);});
+    return ensurePdfPreview().then(Pdf=>{
+      if(!alive())return;
+      const pane=new Pdf({compiler:texCompiler,fail,readingMode:()=>workspace.settings.readingMode});
+      pane.mount(root,doc,{autoCompile:false});
+      root.paneDispose=()=>pane.dispose();
+    });
   }if(kind==='TXT'){
-    const doc=current();
-    renderPlainChapters($('#preview'),text,ensureIndex().sections,{formats:formatsOf(view.state)?.entries||[],styles:stylesFor(doc),loadImage:imageLoaderFor(doc),loadTable:tableLoaderFor(doc)});
-    invalidateTextIndex($('#preview'));
+    const settings=projectWriter(workspace,doc);
+    const sections=active?ensureIndex().sections:Writer.buildIndex(text,settings,chapterMatcher(settings)).sections;
+    renderPlainChapters(root,text,sections,{formats:active?(formatsOf(view.state)?.entries||[]):loadFormats(doc).entries||[],styles:stylesFor(doc),loadImage:imageLoaderFor(doc),loadTable:tableLoaderFor(doc)});
+    invalidateTextIndex(root);
     return;
   }
-  if(['TXT','CODE'].includes(kind)){
-    $('#preview').textContent=text;
-    if(kind==='CODE'){
+  if(kind==='CODE'){
       const pre=document.createElement('pre'),code=document.createElement('code');
       code.textContent=text;
       pre.append(code);
-      $('#preview').replaceChildren(pre);
-      highlightCode(code,text,current().name).catch(fail);
-    }
+      root.replaceChildren(pre);
+      highlightCode(code,text,doc.name).catch(fail);
     return;
   }
-  $('#preview').innerHTML=sanitize(md.render(text,{path:documentPath(current())}),{FORBID_TAGS:['iframe','form','input','button','video','audio','style'],FORBID_ATTR:['style']});
-  highlightMarkdown($('#preview'));
-  if(native&&workspace.storage?.id)for(const placeholder of [...$('#preview').querySelectorAll('[data-workspace-image]')].slice(0,20)){
+  if(!md)await ensureMarkdown();
+  if(!alive())return;
+  root.innerHTML=renderMarkdownPreview(text,documentPath(doc));
+  highlightMarkdown(root);
+  if(native&&workspace.storage?.id)for(const placeholder of [...root.querySelectorAll('[data-workspace-image]')].slice(0,20)){
     transport('readWorkspaceAsset',{path:placeholder.dataset.workspaceImage}).then(src=>{
       if(!placeholder.isConnected)return;
       const img=document.createElement('img');
@@ -1400,7 +1810,7 @@ for(const [id,name] of [
 ])$('#'+id).innerHTML=icon(name);
 for(const button of document.querySelectorAll('#markdown-tools button,#format-tools button'))if(!button.title&&button.getAttribute('aria-label'))button.title=button.getAttribute('aria-label');
 function layoutShell() {
-  layoutAppShell(document, innerWidth, !!home);
+  layoutAppShell(document, innerWidth, !!home, workbench.visible());
 }
 mountStatusLine($('.statusbar'),{toast});
 const formatCommand=run=>()=>{if(!view||!richTextEnabled(current())||formatBlocked())return;if(run(view)===false)toast(t('请先选中要设置格式的文字。'));renderFormatTools();view.focus();};
@@ -1421,6 +1831,7 @@ $('#preview').addEventListener('click',e=>{if(e.target.closest('a')){e.preventDe
 let settingsParent=null;
 function dismissSettings(){const root=$('#dialog-body');delete root.settingsController;closeModal();}
 function openModal(title,html,submit,options={}){
+  windowMenu.close();
   const previous=$('#dialog-body');
   if(previous.settingsController&&$('#dialog').open){
     settingsParent={body:previous,title:$('#dialog-title').textContent,focus:document.activeElement,handler:dialogHandler,cancel:dialogCancel};
@@ -1448,7 +1859,6 @@ function setDialogBusy(busy){
 }
 function closeModal(){
   if(dialogBusy)return;
-  const child=document.querySelector('.ai-consent-dialog[open]');if(child){child.close('cancel');return;}
   if($('#dialog-body').settingsController?.back())return;
   dialogCancel?.();dialogCancel=null;
   if(settingsParent){
@@ -1505,18 +1915,18 @@ $('#dialog-form').onsubmit=async e=>{
     }
   }
 };
-function addDocument(doc){
+function addDocument(doc,{open=true}={}){
   const format=documentSourceProvider(doc.name);
   if(format&&documentKind(doc)!=='VODT'){doc.kind='PLUGIN';doc.formatId=format.id;}
   if(projectLocked)throw new Error(t('项目正在提交，请稍后新建文件。'));
   doc.path=uniquePath(doc.path||(selectedFolder?selectedFolder+'/':'')+doc.name,itemPaths(workspace));
   doc.name=doc.path.split('/').at(-1);
   workspace.documents.unshift(doc);
-  switchDocument(doc.id);
+  if(open)switchDocument(doc.id);
   includeNewReadingFile(workspace,doc);
   for(const item of workspace.documents.filter(d=>documentKind(d)==='VELA'&&d.id!==workspace.activeId))editorStates.delete(item.id);
   save();
-  showView('write');
+  if(open)showView('write');
   plugins?.emit('new-file',plugins.file(doc));
   return doc;
 }
@@ -1601,6 +2011,7 @@ function applyFileState(result,{context=fileViewContext(),persist=true}={}){
     home=false;
     isPreview=context.preview;
     $('#current-name').textContent=doc.name;
+    workbench.documentOpened(doc);
     if(context.name!==doc.name||context.kind!==documentKind(doc))refreshFileType(doc);else updateEditorVisibility();
   }
   else if(doc){if(view){view.destroy();view=null;}workspace.activeId=target;switchDocument(target);if(target===oldId){isPreview=context.preview;updateEditorVisibility();if(isPreview)renderPreview();}}
@@ -1716,7 +2127,7 @@ $('#append-chapter').onclick=()=>{
   });
 };
 $('#search-editor').onclick=()=>{if(isPreview)togglePreview();openSearchPanel(view);};
-$('#focus-toggle').onclick=()=>{document.body.classList.toggle('focus');sidebars.update();};
+$('#focus-toggle').onclick=()=>{document.body.classList.toggle('focus');updateEditorVisibility();sidebars.update();};
 function setSidebar(name,open,animate=true){
   if(name==='outline'&&open&&innerWidth<=600)document.body.classList.remove('show-library');
   if(name==='library'&&open){document.body.classList.remove('show-outline');reader?.root.querySelector('.reader-outline')?.remove();}
@@ -1972,7 +2383,6 @@ async function showSettings(group){
         }
         save();
       },
-      aiChanged:()=>{save();aiAssistant?.refreshStatus();updateAiAssistant();},
       bindActions:root=>{
         const bind=(id,fn)=>{const node=root.querySelector('#'+id);if(node)node.onclick=fn;};
         bind('cleanup-redundant',()=>showSyncCleanup({workspace,client:gh,connected:!!repositoryView.account,native,workflow:syncWorkflow,busy:syncBusy,save,openModal,escape:esc,toast,applied:async()=>{
@@ -2020,7 +2430,7 @@ async function showSettings(group){
 $('#settings').onclick=()=>showSettings();
 
 function showView(name){
-  if(session.dirty&&!save())return;if(name!=='write')$('#preview').odfDispose?.();ui.close();pageName=name;ui.editorContext(pageName,home);document.body.dataset.page=name;document.body.classList.toggle('start-open',home&&name==='write');
+  if(session.dirty&&!save())return;windowMenu.close({restore:false});if(name!=='write')$('#preview').odfDispose?.();ui.close();pageName=name;ui.editorContext(pageName,home);document.body.dataset.page=name;document.body.classList.toggle('start-open',home&&name==='write');
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===name);if(b.dataset.view===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   for(const page of ['write','github','subscriptions','reader'])$('#'+page+'-view').hidden=page!==name;
   $('#sidebar-logout').disabled=!repositoryView.account;$('#add-glossary').disabled=name!=='write'||home||isPreview;
@@ -2034,6 +2444,7 @@ function showView(name){
     Promise.all([ensureSubscriptions(),ensureMarkdown()]).then(([value])=>{if(pageName==='subscriptions')value.enter();}).catch(error=>{if(pageName==='subscriptions')chunkFailure($('#subscriptions-view'),error,()=>showView('subscriptions'));});
   }else subscriptions?.leave();
   if(name==='reader'){
+    workbench.update();
     indexService=null;
     index=null;
     indexDoc=null;
@@ -2063,8 +2474,24 @@ const repositoryView=createRepositoryView(withState({
   invalidateIndex:()=>{index=null;},
 }));
 
+const workbenchCommands={
+  'workbench-add':workbench.add,
+  'writing-window-focus':()=>workbench.activate(),
+  'workbench-pane-menu':()=>openPaneMenu(workbench.state()?.activeId),
+  'workbench-save':()=>saveWorkbenchPreset(),
+  'workbench-cycle':workbench.cycle,
+  'workbench-maximize':workbench.maximize,
+  'workbench-float':()=>workbench.toggleFloat(),
+  'workbench-temporary':()=>workbench.toggleTemporary().catch(fail),
+  'workbench-prev':()=>workbench.move(-1),
+  'workbench-next':()=>workbench.move(1),
+  'workbench-quick-top':()=>workbench.toggleQuick('leading','portrait').catch(fail),
+  'workbench-quick-bottom':()=>workbench.toggleQuick('trailing','portrait').catch(fail),
+  'workbench-quick-left':()=>workbench.toggleQuick('leading','landscape').catch(fail),
+  'workbench-quick-right':()=>workbench.toggleQuick('trailing','landscape').catch(fail),
+};
 const commands = createAppCommands(
-  shortcuts.map(([id]) => id),
+  shortcuts.map(([id]) => id).filter(id=>!Object.hasOwn(workbenchCommands,id)),
   {
     page: () => pageName,
     home: () => home,
@@ -2077,6 +2504,10 @@ const commands = createAppCommands(
     button: (id) => document.getElementById(id),
   },
 );
+for(const [id,run] of Object.entries(workbenchCommands))commands.register(id,{
+  run,
+  enabled:()=>pageName==='write'&&!home&&!!current()&&!document.body.classList.contains('focus'),
+});
 function runAction(id) {
   return commands.execute(id);
 }
@@ -2085,9 +2516,10 @@ bindAppShortcuts(document, {
   matchesKey,
   button: (id) => document.getElementById(id),
   page: () => pageName,
-  mapBack: () => isPreview && documentKind(current()) === 'MAP' && mapBack(),
-  dialogOpen: () => $('#dialog').open,
+  mapBack: () => !windowMenu.isOpen() && !$('#dialog').open && isPreview && documentKind(current()) === 'MAP' && mapBack(),
+  dialogOpen: () => $('#dialog').open || windowMenu.isOpen(),
   escapeHome: () => {
+    if(pageName==='write'&&!home&&(cancelWritingPicker()||workbench.closeQuick()))return true;
     if (!home || pageName !== 'write' || $('#start-page').dataset.panel !== 'recent') return false;
     setStartPanel($('#start-page'), 'actions');
     return true;
@@ -2211,7 +2643,7 @@ $('#plugins').onclick=showPlugins;
 $('#check-update').onclick=()=>checkWindowsUpdates(true);
 // TeX: Ctrl+Enter compiles and Ctrl+Alt+J shows the cursor line in the PDF while the preview is open.
 document.addEventListener('keydown',event=>{
-  if(!isPreview||!current()||documentKind(current())!=='TEX'||!texPreview?.root)return;
+  if(event.defaultPrevented||event.isComposing||windowMenu.isOpen()||$('#dialog').open||!isPreview||!current()||documentKind(current())!=='TEX'||!texPreview?.root)return;
   const mod=event.ctrlKey||event.metaKey;
   if(mod&&!event.altKey&&event.key==='Enter'){event.preventDefault();texPreview.compile().catch(fail);}else if(mod&&event.altKey&&event.key.toLowerCase()==='j'){event.preventDefault();texPreview.locate().catch(fail);}
 });
@@ -2333,6 +2765,7 @@ function adoptProjectState(candidate,receipt={}){
   }renderDocuments();updateStats();if(isPreview&&current())renderPreview();status(t('已保存到本机'));renderTabDirty();
 }
 async function hydratePlanningDocuments({paths=null,outlineOnly=false}={}){
+ const target=workspace;
  const entries=(workspace.entries||[]).filter(e=>!e.directory&&(paths?paths.includes(e.path):outlineOnly?/\.(process|pcs)$/i.test(e.path):/\.(process|pcs|velamap|vlmp)$/i.test(e.path))&&!workspace.documents.some(d=>documentPath(d)===e.path));
  for(const entry of entries){
     if(entry.size>8*MB)throw Error(t('文件超过格式大小限制，原文已保留。'));
@@ -2340,6 +2773,7 @@ async function hydratePlanningDocuments({paths=null,outlineOnly=false}={}){
     let offset=0,revision,total=null;
     while(total===null||offset<total){
       const part=await projects.backend.call('read','host',{root:'',path:entry.path,offset,length:total===null?262144:Math.min(262144,total-offset),expectedRevision:revision}),data=fromBase64(part.data);
+      if(workspace!==target)return;
       if(!Number.isSafeInteger(part.totalSize)||part.totalSize<0||part.totalSize>8*MB)throw Error(t('文件超过格式大小限制，原文已保留。'));
       total=part.totalSize;
       if(!data.length&&offset<total)throw Error(t('文稿已变化，请重新选择。'));
@@ -2353,22 +2787,40 @@ async function hydratePlanningDocuments({paths=null,outlineOnly=false}={}){
     const doc=newDocument(basename(entry.path),new TextDecoder('utf-8',{fatal:true}).decode(bytes));
     doc.path=entry.path;
     doc.id=workspace.pluginProject?.entries?.[entry.path]||doc.id;
+    if(workspace.documents.some(item=>documentPath(item)===entry.path))continue;
     workspace.documents.push(doc);
     documents.register(doc);
   }
  for(const doc of workspace.documents.filter(d=>documentKind(d)==='OUTLINE'))try{documents.outlineAnchors.open(doc);}catch{}
 }
+async function readLazyDocumentFormat(path){
+  const target=workspace,entry=(workspace.entries||[]).find(item=>item.path===path),limit=documentImportLimit(path);
+  if(entry?.size>limit)throw Error(t('文件超过文档导入大小限制。'));
+  const {bytes,revision}=await readDocumentBytes(async args=>{
+    const part=await projects.backend.call('read','host',{root:'',...args});
+    return {...part,bytes:fromBase64(part.data)};
+  },path,limit);
+  const format=await prepareDocumentImport(bytes,basename(path),decodeFileText);
+  if(workspace!==target)throw Error(t('工作区已切换，请重新打开文件。'));
+  return {format,revision};
+}
+function addImportedProjectDocument(path,format,{open=true}={}){
+  const doc=Object.assign(newDocument(format.name,format.text),format);
+  doc.path=(parentPath(path)?parentPath(path)+'/':'')+format.name;
+  return addDocument(doc,{open});
+}
+async function loadWritingFile(path,isCurrent){
+  const {format}=await readLazyDocumentFormat(path);
+  if(!isCurrent())return;
+  if(format.name===basename(path)&&!binaryDocumentName(path))return registerProjectDocument(path,format.text,format);
+  if(session.dirty&&!save())return;
+  return addImportedProjectDocument(path,format,{open:false});
+}
 async function openLazyProjectDocument(path){
   if(documentProvider(path)||documentSourceProvider(path)){
-    const target=workspace,entry=(workspace.entries||[]).find(e=>e.path===path),limit=documentImportLimit(path);
-    if(entry?.size>limit)throw Error(t('文件超过文档插件的导入大小限制。'));
-    const {bytes,revision}=await readDocumentBytes(async args=>{const part=await projects.backend.call('read','host',{root:'',...args});return {...part,bytes:fromBase64(part.data)};},path,limit);
-    const result=await prepareDocumentImport(bytes,basename(path),decodeFileText);
-    if(workspace!==target)throw Error(t('工作区已切换，请重新打开文件。'));
-    if(result.name===basename(path)&&!binaryDocumentName(path))return openProjectDocument(path,{text:result.text,revision},{format:result});
-    const doc=Object.assign(newDocument(result.name,result.text),result);
-    doc.path=(parentPath(path)?parentPath(path)+'/':'')+result.name;
-    return addDocument(doc);
+    const {format,revision}=await readLazyDocumentFormat(path);
+    if(format.name===basename(path)&&!binaryDocumentName(path))return openProjectDocument(path,{text:format.text,revision},{format});
+    return addImportedProjectDocument(path,format);
   }
   const p=projects.projects().filter(p=>(!p.root||path.startsWith(p.root+'/'))).sort((a,b)=>b.root.length-a.root.length)[0];if(!p)throw new Error(t('文件不属于 .vela 工作区。'));const binding=projects.bind('vela.builtin.filebrowser',t('文件浏览器'));try{
     await binding.api.workspace.open({workspaceId:p.id});
@@ -2377,18 +2829,26 @@ async function openLazyProjectDocument(path){
     await binding.stop();
   }
 }
-async function openProjectDocument(path,read,args={}){
-  if(projectLocked)throw new Error(t('项目正在提交，请稍后打开文稿。'));let doc=workspace.documents.find(d=>documentPath(d)===path);if(!doc){
-    doc=newDocument(basename(path),read.text);
-    doc.text=read.text;
+function registerProjectDocument(path,text,format){
+  if(projectLocked)throw new Error(t('项目正在提交，请稍后打开文稿。'));
+  let doc=workspace.documents.find(d=>documentPath(d)===path);
+  if(!doc){
+    doc=newDocument(basename(path),text);
+    doc.text=text;
     doc.path=path;
-    doc.id=workspace.pluginProject?.entries[path]||doc.id;
+    doc.id=workspace.pluginProject?.entries?.[path]||doc.id;
     workspace.documents.push(doc);
     documents.register(doc);
-  }if(args.format){
-    doc.kind=args.format.kind;
-    doc.formatId=args.format.formatId;
-  }switchDocument(doc.id);if(args.selection&&view)view.dispatch({selection:{anchor:args.selection.from,head:args.selection.to},scrollIntoView:true});if(args.focus!==false)view?.focus();return {documentId:doc.id,revision:read.revision};
+  }
+  if(format?.kind){
+    doc.kind=format.kind;
+    doc.formatId=format.formatId;
+  }
+  return doc;
+}
+async function openProjectDocument(path,read,args={}){
+  const doc=registerProjectDocument(path,read.text,args.format);
+  switchDocument(doc.id);if(args.selection&&view)view.dispatch({selection:{anchor:args.selection.from,head:args.selection.to},scrollIntoView:true});if(args.focus!==false)view?.focus();return {documentId:doc.id,revision:read.revision};
 }
 async function boot(){try{
   workspace=await loadWorkspace();
@@ -2472,7 +2932,7 @@ async function boot(){try{
       document.body.classList.toggle('reader-chrome-visible',visible);
       $('#outline-toggle').disabled=!open;
       sidebars.update();
-    },markdown:md,sanitize,escape:esc,save,fail,load:async doc=>{
+    },renderMarkdownPreview,sanitize,escape:esc,save,fail,load:async doc=>{
       if(['TEX','PDF'].includes(documentKind(doc)))await ensurePdfPreview();
       return loadSubscriptionDocument(doc);
     },html:async(doc,size,layout)=>{
@@ -2533,10 +2993,11 @@ async function boot(){try{
     document.querySelectorAll('button').forEach(b=>{if(b.id!=='recover-data')b.disabled=true;});
   }}
 window.wenzhouBack=()=>{
- if(closeAppChoices())return true;
+ if(closeAppChoices({restore:true}))return true;
  if($('#dialog').open){closeModal();return true;}
- if(aiAssistant?.closeMenu())return true;
+ if(windowMenu.close())return true;
  if(ui.menuOpen){ui.close(true);return true;}
+ if(pageName==='write'&&(cancelWritingPicker()||workbench.closeQuick()))return true;
  const more=$('#preview .planning-overflow[aria-expanded=true]');if(more?.getClientRects().length){more.click();more.focus({preventScroll:true});return true;}
  const sheet=planningTopSheet($('#preview'));if(sheet){sheet.planningClose();return true;}
  const panel=[...document.querySelectorAll('#preview .map-tools-panel:not([hidden]):not([data-closing])')].find(el=>el.getClientRects().length&&el.planningClose);if(panel){panel.planningClose();return true;}

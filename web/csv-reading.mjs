@@ -1,5 +1,9 @@
 /** Decoded text for full-table searches; anchors use cells, never recycled DOM text nodes. */
+const indexes = new WeakMap();
+
 export function csvReadingIndex(model) {
+  const cached = indexes.get(model);
+  if (cached) return cached;
   const starts = [], lines = []; let offset = 0;
   for (const row of model.rows) { starts.push(offset); const line = row.join('\t'); lines.push(line); offset += line.length + 1; }
   const text = lines.join('\n');
@@ -15,5 +19,7 @@ export function csvReadingIndex(model) {
     while (column + 1 < values.length && from + values[column].length < at) from += values[column++].length + 1;
     return {row, column};
   };
-  return {text, offsetAt, cellAt};
+  const result = {text, offsetAt, cellAt};
+  indexes.set(model, result);
+  return result;
 }

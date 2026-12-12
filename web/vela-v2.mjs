@@ -5,6 +5,7 @@ import {validateStyles} from './rich-text-styles.mjs';
 import {validateRecord} from './rich-text.mjs';
 import {repoPath,documentKind} from './model.mjs';
 import {chapterSettings,chapterMatcher} from './chapters.mjs';
+import {readWorkbench} from './workbench-config.mjs';
 export const editorDefaults=Object.freeze({mode:'novel',fontSize:18,lineHeight:1.8,wrap:true,indentSize:2,novelIndent:'fullwidth-2',maxWidth:1000,completion:true});
 export const readerDefaults=Object.freeze({mode:'auto',appearancePolicy:'project',titlePage:true,layout:{fontSize:20,lineHeight:1.9,marginTop:24,marginBottom:24,marginLeft:32,marginRight:32}});
 const object=(value,label)=>{
@@ -49,6 +50,7 @@ export function parseV2(raw){
     validateStyles(raw.styles);
   }
   if(raw.richText!==undefined) validateRichText(raw);
+  readWorkbench(raw);
   const value=structuredClone(raw);
   if(value.kind==='workspace'){
     object(value.project,'project');
@@ -106,12 +108,12 @@ export function parseV2(raw){
     for(const [path,settings] of Object.entries(value.files)){
       repoPath(path);
       object(settings,'file settings');
-      parseV2({version:2,kind:'global',editor:settings.editor,reader:settings.reader,reading:settings.reading,chapters:settings.chapters,formats:settings.formats,ai:settings.ai});
+      parseV2({version:2,kind:'global',editor:settings.editor,reader:settings.reader,reading:settings.reading,chapters:settings.chapters,formats:settings.formats});
     }
   }
   if(value.workspaceDefaults){
     object(value.workspaceDefaults,'workspaceDefaults');
-    parseV2({version:2,kind:'global',editor:value.workspaceDefaults.editor,reader:value.workspaceDefaults.reader,reading:value.workspaceDefaults.reading,chapters:value.workspaceDefaults.chapters,formats:value.workspaceDefaults.formats,ai:value.workspaceDefaults.ai});
+    parseV2({version:2,kind:'global',editor:value.workspaceDefaults.editor,reader:value.workspaceDefaults.reader,reading:value.workspaceDefaults.reading,chapters:value.workspaceDefaults.chapters,formats:value.workspaceDefaults.formats});
   }
   validatePreferences(value);
   validatePlanning(value.formats);
@@ -129,7 +131,7 @@ export function createVela(name,{global=false,defaults}={}){
     ?{version:3,kind:'global',editor:{},reader:{appearancePolicy:'project'},library:{mode:'auto',showUnconfiguredFiles:true}}
     :{version:3,kind:'workspace',id:crypto.randomUUID(),project:{name:name?.trim()||'Vela'},chapters:{templates:[]},editor:{},reading:{items:[]}};
   if(!global&&defaults){
-    for(const key of ['editor','reader','chapters','formats','ai'])if(defaults[key]!==undefined)value[key]=structuredClone(defaults[key]);
+    for(const key of ['editor','reader','chapters','formats'])if(defaults[key]!==undefined)value[key]=structuredClone(defaults[key]);
     if(defaults.reading?.layout)value.reading.layout=structuredClone(defaults.reading.layout);
   }
   return parseV2(value);

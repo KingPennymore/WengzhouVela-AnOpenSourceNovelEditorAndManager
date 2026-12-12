@@ -27,6 +27,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
@@ -150,7 +151,7 @@ public final class MainActivity extends Activity {
         publishEnvironment(); ViewCompat.requestApplyInsets(root);
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         web.loadUrl(PAGE);
-        android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+        android.content.pm.PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
         if (provider != null) {
             try {
                 if (Integer.parseInt(provider.versionName.split("\\.")[0]) < 105) new AlertDialog.Builder(this).setTitle("请更新系统 WebView").setMessage("文舟需要 Chromium 105 或更新版本的 Android System WebView。").setPositiveButton("确定", (dialog, which) -> {}).show();
@@ -367,7 +368,7 @@ public final class MainActivity extends Activity {
     }
     private void handleBack() {
         if (web == null) { finish(); return; }
-        web.evaluateJavascript("(()=>{const d=document.querySelector('#dialog');if(d?.open){document.querySelector('#dialog-cancel')?.click();return 'handled';}if(window.wenzhouBack?.())return 'handled';const git=document.querySelector('#github-view');if(git&&!git.hidden){document.querySelector('[data-view=write]')?.click();return 'handled';}return window.wenzhouSave&&window.wenzhouSave()?'exit':'keep';})()", result -> { if ("\"exit\"".equals(result)) finish(); });
+        web.evaluateJavascript("(()=>{if(window.wenzhouBack?.())return 'handled';const d=document.querySelector('#dialog');if(d?.open){document.querySelector('#dialog-cancel')?.click();return 'handled';}const git=document.querySelector('#github-view');if(git&&!git.hidden){document.querySelector('[data-view=write]')?.click();return 'handled';}return window.wenzhouSave&&window.wenzhouSave()?'exit':'keep';})()", result -> { if ("\"exit\"".equals(result)) finish(); });
     }
     @Override public void onBackPressed() { handleBack(); }
     @Override public void onConfigurationChanged(Configuration configuration) { super.onConfigurationChanged(configuration); publishEnvironment(); ViewCompat.requestApplyInsets(root); }

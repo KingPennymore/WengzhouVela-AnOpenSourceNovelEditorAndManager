@@ -39,6 +39,18 @@ test('documents outside a work use the global .vela, which is created only when 
   const update=positionUpdate(workspace,loose,positionEntry(novel,5),createGlobal);assert.equal(created,1);
   assert.deepEqual(Object.keys(apply(workspace,update).positions),['杂记.txt']);
 });
+test('computing a new position leaves the cached on-disk position unchanged until the write',()=>{
+  const book=doc('航程/正文.txt',novel),old=positionEntry(novel,novel.indexOf('海风'));
+  const config=doc('航程/.vela','\uFEFF'+velaText(work({positions:{'正文.txt':old}}))),workspace=space([config,book]);
+  assert.deepEqual(readPosition(workspace,book),old);
+  const next=positionEntry(novel,novel.indexOf('天亮')),update=positionUpdate(workspace,book,next);
+  assert.deepEqual(readPosition(workspace,book),old);
+  apply(workspace,update);
+  assert.deepEqual(readPosition(workspace,book),next);
+  config.text='{unfinished';
+  assert.equal(readPosition(workspace,book),null);
+  assert.equal(positionUpdate(workspace,book,old),null);
+});
 test('positions follow renamed and moved files and are dropped with deleted ones',()=>{
   const book=doc('航程/正文.txt',novel),config=doc('航程/.vela',velaText(work({positions:{'正文.txt':{at:[3,2],head:'　　林舟'},'旧章.txt':{at:[2,0],head:''}}}))),before=space([config,book,doc('航程/旧章.txt','x')]);
   const after=structuredClone(before);after.documents[1].path='航程/卷一/正文.txt';

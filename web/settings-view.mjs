@@ -4,13 +4,11 @@ import {escapeHtml as esc} from './text-utils.mjs';
 import {switchControl,segmented,stepper,settingRow,bindSteppers} from './ui-components.mjs';
 import {beginViewSession} from './view-session.mjs';
 import {mountFontSettings} from './app-core/font-settings.mjs';
-import {preset} from './ai-providers.mjs';
 import {privacyMarkup} from './settings-privacy.mjs';
-import {mountAiSettings} from './ai-settings.mjs';
 
 const groups=()=>[
   ['appearance',t('外观'),'◐'],['editing',t('编辑'),'Aa'],['terms',t('补全与术语'),'≡'],
-  ['chapters',t('章节与字数'),'#'],['reading',t('阅读'),'▤'],['ai',t('AI 助手'),'✦'],
+  ['chapters',t('章节与字数'),'#'],['reading',t('阅读'),'▤'],
   ['storage',t('存储与同步'),'▣'],['about',t('备份与关于'),'ⓘ']
 ];
 const options=entries=>entries.map(([value,label])=>({value,label:t(label)}));
@@ -47,7 +45,6 @@ export function mountSettings(root,host,{group}={}){
     if(id==='reading')return t({scroll:'上下滑动',pages:'左右翻页',double:'双页阅读'}[settings.readingMode]||'上下滑动');
     if(id==='terms'){const count=[settings.autoNouns!==false,settings.highlightTerms,settings.glossaryPanel].filter(Boolean).length;return say(`${count} 项已开启`,`${count} enabled`);}
     if(id==='storage')return say(`${host.workspace.documents.length} 个文件`,`${host.workspace.documents.length} files`);
-    if(id==='ai')return settings.ai?.enabled?[t(preset(settings.ai.provider).name),settings.ai.models?.extract].filter(Boolean).join(' · '):say('未启用','Disabled');
     if(id==='about')return host.version;
     return '';
   };
@@ -63,7 +60,6 @@ export function mountSettings(root,host,{group}={}){
   const extras=id=>{
     if(id==='chapters')return settingRow({name:say('章节识别','Chapter recognition'),help:t('自动识别标准中英章节标题；额外模板保存在工作区 .vela 配置中。'),control:action('edit-chapter-templates',t('编辑标题模板'))});
     if(id==='reading')return `<details><summary>${say('高级','Advanced')}</summary>${action('edit-global-vela',t('编辑全局 .vela'))}</details>`;
-    if(id==='ai')return `<div class="ai-settings" id="ai-settings">${t('正在读取…')}</div>`;
     if(id==='storage')return settingRow({name:t('创建 .vela 配置'),help:say('保存当前作品的阅读列表与排版配置。','Save reading order and layout for this work.'),control:action('create-vela',t('创建 .vela 配置'))})+settingRow({name:t('清除冗余文件'),help:say('检查并确认后清理同步产生的冗余文件。','Review redundant sync files before removing them.'),control:action('cleanup-redundant',t('清除冗余文件'))});
     if(id==='about')return `<div class="settings-backups">${action('backup-all',t('导出全部文稿备份'))}${action('restore-backup',t('恢复文稿备份'))}</div><div class="ui-list-row"><strong>Vela ${esc(host.version)}</strong><span>${t('开源小说创作 / 阅读工具')}</span></div>${host.native?action('check-updates',t('检查更新')):''}${action('show-licenses',t('查看开源许可'))}${action('show-guide',t('查看使用指南'))}${action('show-privacy',t('查看隐私政策'))}`;
     return '';
@@ -72,7 +68,6 @@ export function mountSettings(root,host,{group}={}){
     if(!view||!view.alive())return;
     const content=root.querySelector('.settings-content');if(content)scrolls.set(active,content.scrollTop);
     for(const input of root.querySelectorAll('.settings-content input,.settings-content select')){
-      if(input.name==='aiFormat'&&input.checked)drafts.set(input.name,input.value);
       if(input.name&&input.type!=='radio'&&input.type!=='checkbox')drafts.set(input.name,input.value);
     }
   }
@@ -112,7 +107,6 @@ export function mountSettings(root,host,{group}={}){
     root.querySelector('#show-privacy')?.addEventListener('click',()=>host.openModal(t('隐私政策'),privacyMarkup(),null,{noSubmit:true}),{signal:mounted.signal});
     const create=root.querySelector('#create-vela');if(create)create.disabled=!host.canCreateVela();
     root.querySelector('.settings-content').scrollTop=scrolls.get(active)||0;
-    if(active==='ai')mountAiSettings(root.querySelector('#ai-settings'),{workspace:host.workspace,toast:host.toast,changed:()=>{host.aiChanged();updateNavigation();},session:mounted,draft:drafts}).catch(cause=>{if(mounted.alive())root.querySelector('#ai-settings').textContent=t(cause.message);});
   }
   function updateNavigation(){for(const b of root.querySelectorAll('[data-settings-group]')){b.querySelector('small').textContent=summary(b.dataset.settingsGroup);if((!small()||detail)&&b.dataset.settingsGroup===active)b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');}}
   const back=()=>{

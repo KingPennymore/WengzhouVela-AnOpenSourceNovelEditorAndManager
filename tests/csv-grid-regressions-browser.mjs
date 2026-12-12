@@ -46,6 +46,29 @@ try {
   await page.locator('#csv-search').pressSequentially('foo');
   assert.equal(await page.locator('#csv-search').evaluate(el => el === document.activeElement), true);
   assert.equal(await page.evaluate(() => velaEditorView.state.doc.toString()), original);
+  const filtered = await page.evaluate(() => {
+    const plane = document.querySelector('.csv-plane'), input = document.querySelector('#csv-search');
+    const cells = new Set(['alpha','beta','foo','bar','abc','xyz']);
+    const lower = String.prototype.toLocaleLowerCase;
+    let visits = 0;
+    String.prototype.toLocaleLowerCase = function(...args) {
+      if (cells.has(String(this))) visits++;
+      return lower.apply(this,args);
+    };
+    try {
+      input.value = 'a';
+      input.dispatchEvent(new Event('input'));
+      document.querySelector('#csv-find-next').click();
+      document.querySelector('#csv-filter').click();
+      document.querySelector('#csv-filter').click();
+      return {
+        visits,
+        samePlane:document.querySelector('.csv-plane') === plane,
+        count:document.querySelector('#csv-find-count').textContent,
+      };
+    } finally { String.prototype.toLocaleLowerCase = lower; }
+  });
+  assert.deepEqual(filtered,{visits:6,samePlane:true,count:'4'},'find, next and filter share one decoded scan');
   await page.locator('#csv-find-close').click();
 
   await editorAction(page,'[data-display=source]');
@@ -85,6 +108,14 @@ try {
   for (const id of ['add-row','add-column','delete-row','delete-column','fit','zoom-in','zoom-out']) assert.equal(await page.locator('#csv-'+id+' svg path').count(),1);
   await page.locator('#csv-find').click();await page.locator('#csv-search').fill('local edit');await page.locator('#csv-find-close').click();
 
+  // Two small movements fit within the virtual buffer, so existing cells retain identity.
+  assert.equal(await page.locator('.csv-plane').evaluate(async el => {
+    const first = el.querySelector('[data-cell-row]');
+    el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:1}));
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    return el.querySelector('[data-cell-row]') === first;
+  }),true);
+
   // Sample the very next rendered frame while the wheel gesture is still active.
   const sample = await page.locator('.csv-plane').evaluate(async el => {
     const visible = () => { const bounds = el.getBoundingClientRect(); return [...el.querySelectorAll('[data-cell-row]')].filter(cell => { const rect = cell.getBoundingClientRect(); return rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right; }).length; };
@@ -95,6 +126,11 @@ try {
   assert.ok(sample.visible > 0, 'virtual rows are replenished during the gesture');
   assert.ok(sample.rows.some(row => row > 30));
   assert.ok(sample.mounted < 2000);
+  await page.evaluate(() => {window.csvWorkerCalls = 0;});
+  await editorAction(page,'[data-display=source]');
+  await editorAction(page,'[data-display=preview]');
+  await page.locator('.csv-grid-cell').first().waitFor();
+  assert.equal(await page.evaluate(()=>window.csvWorkerCalls),0,'remount reuses the patched parse of the same source');
   assert.deepEqual(errors, []);
   await context.close();
   console.log('PASS CSV search focus, asynchronous Tab/Shift+Tab/Enter and live pan virtualization');

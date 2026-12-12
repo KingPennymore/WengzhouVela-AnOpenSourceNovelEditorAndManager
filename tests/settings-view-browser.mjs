@@ -11,15 +11,17 @@ import {settled,noMotion} from './wait-helpers.mjs';
 const server=process.env.VELA_TEST_URL?{url:process.env.VELA_TEST_URL}:await startSourceAppServer();
 const browser=await launchBrowser(),out='test-results/ui-redesign/phase-2',checks=[];
 await mkdir(out,{recursive:true});
-const groups=['appearance','editing','terms','chapters','reading','ai','storage','about'];
+const groups=['appearance','editing','terms','chapters','reading','storage','about'];
 const globalConfig=createVelaV2('Global',{global:true});globalConfig.extensions={retained:{value:42}};globalConfig.customField={keep:true};globalConfig.reader.layout={fontSize:16};
-const seed={version:1,activeId:'book',openIds:['book'],settings:{theme:'light',language:'zh-CN'},documents:[{id:'book',name:'book.txt',path:'book.txt',text:'第一章 海风\n林舟踏上旅途。',updatedAt:1},{id:'global',name:'.global.vela',path:GLOBAL_VELA_PATH,text:velaText(globalConfig),updatedAt:1}]};
+const legacyAi={enabled:true,consented:true,provider:'custom',format:'openai',endpoint:'https://unused-legacy-service.test/v1',models:{extract:'legacy-model',suggest:'legacy-model'},suggestions:{'':true}};
+const seed={version:1,activeId:'book',openIds:['book'],settings:{theme:'light',language:'zh-CN',ai:legacyAi},documents:[{id:'book',name:'book.txt',path:'book.txt',text:'第一章 海风\n林舟踏上旅途。',updatedAt:1},{id:'global',name:'.global.vela',path:GLOBAL_VELA_PATH,text:velaText(globalConfig),updatedAt:1}]};
 try{
  for(const width of [1280,390])for(const theme of ['light','dark']){
   const mobile=width===390,profile=`${width}-${theme}`,errors=[];
   const context=await browser.newContext({viewport:{width,height:mobile?844:850},hasTouch:mobile,isMobile:mobile,colorScheme:theme});await noMotion(context);
   await context.addInitScript(data=>{if(!localStorage.getItem('wenzhou.workspace'))localStorage.setItem('wenzhou.workspace',JSON.stringify(data));},{...seed,settings:{...seed.settings,theme}});
-  await context.route('https://settings-ai.test/**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({data:[{id:'model-a'},{id:'model-b'}]})}));
+  let legacyRequests=0;
+  await context.route('https://unused-legacy-service.test/**',route=>{legacyRequests++;return route.abort();});
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('wenzhou.workspace')));
   const open=async()=>{await page.locator('#more-tools').click();await page.locator('#settings').click();await page.locator('[data-settings-group]').first().waitFor();};
@@ -45,6 +47,7 @@ try{
   try{
    await page.goto(server.url+'/?ui='+(mobile?'android':'windows'));await page.waitForFunction(()=>window.velaReady);await openRecentFile(page,page.locator('[data-recent=book]'));await page.waitForSelector('.cm-content');await open();
    assert.equal(await page.locator('#dialog-title').textContent(),'设置');assert.equal(await page.locator('#dialog-submit').isHidden(),true);assert.equal(await page.locator('.dialog-actions').isHidden(),true);
+   assert.equal(await page.locator('[data-settings-group=ai], #ai-button').count(),0);
    if(mobile){assert.equal(await page.locator('.settings-navigation [aria-current]').count(),0);assert.equal(await page.locator('.settings-content').isVisible(),false);await shot('categories');}
    for(const group of groups){await settingsSection(page,group);await checkLayout();await shot(group);}
    await settingsSection(page,'appearance');await setSetting(page,'theme',theme==='light'?'dark':'light');await persisted('theme',theme==='light'?'dark':'light');await setSetting(page,'theme',theme);
@@ -57,30 +60,16 @@ try{
    await setSetting(page,'countMode','letters');await setSetting(page,'includeHeading',true);assert.equal((await state()).settings.writer.countMode,'letters');assert.equal((await state()).settings.writer.includeHeading,true);
    await setSetting(page,'readingMode','double');await setSetting(page,'globalVelaOverride',true);
    const global=JSON.parse((await state()).documents.find(d=>d.path==='.global.vela').text);assert.equal(global.reader.mode,'double');assert.equal(global.reader.appearancePolicy,'personal');assert.equal(global.extensions.retained.value,42);assert.deepEqual(global.customField,{keep:true});assert.equal(global.reader.layout.fontSize,16);
-   await settingsSection(page,'ai');await page.locator('[name=aiEnabled]').check();await page.locator('.ai-consent-dialog[open]').waitFor();await shot('ai-consent');
-   await page.evaluate(()=>wenzhouBack());await page.waitForFunction(()=>!document.querySelector('[name=aiEnabled]').checked);assert.equal(await page.locator('[name=aiEnabled]').isChecked(),false);assert.equal((await state()).settings.ai.enabled,false);
-   await page.locator('[name=aiEnabled]').check();await page.locator('.ai-consent-dialog button[value=agree]').click();await persisted('language','zh-CN');
-   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('wenzhou.workspace')).settings.ai.consented);
-   await page.locator('[name=aiProvider]').selectOption('custom');await page.locator('[name=aiEndpoint]').fill('https://settings-ai.test/v1');await page.locator('[name=aiKey]').fill('sk-settings-test');
-   assert.notEqual((await state()).settings.ai.endpoint,'https://settings-ai.test/v1');
-   await settingsSection(page,'about');await settingsSection(page,'ai');assert.equal(await page.locator('[name=aiEndpoint]').inputValue(),'https://settings-ai.test/v1');assert.equal(await page.locator('[name=aiKey]').inputValue(),'sk-settings-test');
-   await page.locator('[data-ai-verify]').click();await page.locator('.ai-key-status').filter({hasText:'test'}).waitFor();await page.locator('[name=aiSuggestModel]').selectOption('model-b');
-   for(const [field,value,key] of [['ContextTokens','16384','contextTokens'],['ConfirmChars','1234','confirmChars'],['DailyChars','5678','dailyChars']]){const el=page.locator(`[name=ai${field}]`);await el.fill(value);await el.dispatchEvent('change');assert.equal((await state()).settings.ai[key],Number(value));await el.fill('');await el.dispatchEvent('change');assert.equal((await state()).settings.ai[key],Number(value));await el.fill(value);await el.dispatchEvent('change');}
-   await page.locator('[name=aiFormat][value=azure]').check({force:true});await page.locator('[name=aiApiVersion]').fill('invalid?');assert.equal((await state()).settings.ai.format,'openai');
-   await page.locator('[name=aiKey]').fill('sk-settings-test');await page.locator('[data-ai-verify]').click();await page.locator('[data-ai-error]').filter({hasText:'API 版本格式不正确'}).waitFor();assert.equal((await state()).settings.ai.format,'openai');
-   await page.locator('[name=aiApiVersion]').fill('2024-10-21');await page.locator('[data-ai-verify]').click();await page.waitForFunction(()=>JSON.parse(localStorage.getItem('wenzhou.workspace')).settings.ai.format==='azure');assert.equal((await state()).settings.ai.apiVersion,'2024-10-21');
-   await page.locator('[name=aiFormat][value=openai]').check({force:true});await page.locator('[name=aiKey]').fill('sk-settings-test');await page.locator('[data-ai-verify]').click();await page.waitForFunction(()=>JSON.parse(localStorage.getItem('wenzhou.workspace')).settings.ai.format==='openai');
-   assert.equal((await state()).settings.ai.models.suggest,'model-b');assert.ok(!JSON.stringify(await state()).includes('sk-settings-test'));await checkLayout();await page.locator('.settings-content').evaluate(el=>el.scrollTop=0);await shot('ai-connected');await page.locator('.settings-content').evaluate(el=>el.scrollTop=el.scrollHeight);await shot('ai-usage');
-   await page.locator('[name=aiEnabled]').uncheck();await page.locator('[name=aiEnabled]').check();assert.equal(await page.locator('.ai-consent-dialog[open]').count(),0);
-   if(mobile){await page.evaluate(()=>wenzhouBack());assert.equal(await page.locator('.settings-navigation').isVisible(),true);assert.equal(await page.evaluate(()=>document.activeElement.dataset.settingsGroup),'ai');}
+   if(mobile){await page.evaluate(()=>wenzhouBack());assert.equal(await page.locator('.settings-navigation').isVisible(),true);assert.equal(await page.evaluate(()=>document.activeElement.dataset.settingsGroup),'reading');}
    await settingsSection(page,'about');await page.locator('#show-privacy').click();await page.locator('#dialog-body article').waitFor();assert.match(await page.locator('#dialog-body').textContent(),/renyuzhou2@gmail.com/);await page.evaluate(()=>wenzhouBack());await page.locator('#show-licenses').click();await page.locator('#license-text').waitFor();await page.evaluate(()=>wenzhouBack());assert.equal(await page.locator('#settings-section-about').isVisible(),true);assert.equal(await page.evaluate(()=>document.activeElement.id),'show-licenses');
    await closeSettings(page);await page.reload();await page.waitForFunction(()=>window.velaReady);const reloaded=await state();
-   assert.equal(reloaded.settings.theme,theme);assert.equal(reloaded.settings.fontFamily,'system-ui');for(const name of ['richText','novelLineNumbers','autoNouns','highlightTerms','glossaryPanel'])assert.equal(reloaded.settings[name],name!=='autoNouns');assert.equal(reloaded.settings.writer.includeHeading,true);assert.equal(reloaded.settings.ai.consented,true);assert.equal(reloaded.settings.ai.endpoint,'https://settings-ai.test/v1');assert.equal(reloaded.settings.ai.models.suggest,'model-b');assert.equal(reloaded.settings.writer.countMode,'letters');assert.equal(reloaded.settings.ai.contextTokens,16384);assert.equal(reloaded.settings.readingMode,'double');assert.equal(reloaded.settings.palette,'jade');
+   assert.equal(reloaded.settings.theme,theme);assert.equal(reloaded.settings.fontFamily,'system-ui');for(const name of ['richText','novelLineNumbers','autoNouns','highlightTerms','glossaryPanel'])assert.equal(reloaded.settings[name],name!=='autoNouns');assert.equal(reloaded.settings.writer.includeHeading,true);assert.deepEqual(reloaded.settings.ai,legacyAi);assert.equal(reloaded.settings.writer.countMode,'letters');assert.equal(reloaded.settings.readingMode,'double');assert.equal(reloaded.settings.palette,'jade');
    await openRecentFile(page,page.locator('[data-recent=book]'));await open();await settingsSection(page,'editing');assert.equal(await page.locator('[name=fontSize]').inputValue(),'21');await closeSettings(page);
    await selectAppView(page,'reader');await page.locator('[data-read=book]').click();await readerReady(page);
    await page.evaluate(()=>document.querySelector('#settings').click());await setSetting(page,'readingMode','scroll');await page.waitForFunction(()=>!document.querySelector('#reader-view').classList.contains('reader-paged'));await setSetting(page,'readingMode','double');await page.waitForFunction(()=>document.querySelector('#reader-view').classList.contains('reader-paged'));await closeSettings(page);
    await page.evaluate(()=>document.querySelector('#settings').click());await settingsSection(page,'chapters');await page.locator('#edit-chapter-templates').click();await page.locator('#vela-form [name=titleTemplates]').waitFor();assert.notEqual(await page.locator('#current-name').textContent(),'.global.vela');
-   assert.deepEqual(errors,[]);checks.push(profile);console.log('PASS settings immediate persistence, validation, drafts, return stack and layout '+profile);
+   assert.equal(legacyRequests,0);
+   assert.deepEqual(errors,[]);checks.push(profile);console.log('PASS settings persistence, validation, return stack and inactive legacy preferences '+profile);
   }catch(error){await shot('failure');throw error;}finally{await context.close();}
  }
  await writeFile(out+'/results.json',JSON.stringify({checks},null,2));

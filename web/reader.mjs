@@ -51,7 +51,7 @@ export class Reader {
     else if(this.kind==='CSV'){this.csvView={scrollTop:this.position?.csvScrollTop||0,scrollLeft:this.position?.csvScrollLeft||0};await this.renderCsv();if(epoch!==this.epoch)return;}
     else if(['TEX','PDF'].includes(this.kind)){this.pdfPane=this.latex(content,doc,pane=>{pane.page=Math.max(1,Math.min(pane.pdf.numPages,this.position?.pdfPage||1));pane.onPage=(page,pages,end=page)=>{this.position={pdfPage:page,updatedAt:Date.now()};this.root.querySelector('#reader-position').textContent=`${page}${end!==page?'–'+end:''} / ${pages}`;this.root.querySelector('#reader-percent').textContent=`${Math.round(end/pages*100)}%`;this.renderMarks();this.persist();};pane.render().catch(this.fail);});}
     else if(['VODT','PLUGIN'].includes(this.kind)){content.innerHTML=this.sanitize(componentReadingHtml(doc.text,doc.name),{FORBID_TAGS:['script','iframe','form','input','button','video','audio','style'],FORBID_ATTR:['style','contenteditable']});content.querySelectorAll('a').forEach(a=>a.onclick=e=>e.preventDefault());}
-    else if(this.kind==='MD'){content.innerHTML=this.sanitize(this.markdown.render(doc.text,{path:documentPath(doc)}),{FORBID_TAGS:['iframe','form','input','button','video','audio','style'],FORBID_ATTR:['style','contenteditable']});this.assets?.(content);}
+    else if(this.kind==='MD')content.innerHTML=this.renderMarkdownPreview(doc.text,documentPath(doc));
     else{content.classList.add('reader-plain');if(this.windowModel)this.renderChunk(this.chunk,content);else renderPlainChapters(content,doc.text,sections,{...this.formatOptions(),formats:this.formats});}
     if(this.kind==='MD'){content.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach(heading=>heading.classList.add('reader-section-title'));highlightMarkdown(content).then(()=>{if(epoch===this.epoch&&content.isConnected){invalidateTextIndex(content);this.layout();}});}
     const offsets=lineOffsets(doc.text),renderedText=content.textContent;this.chapters=sections.map(section=>({...section,offset:!['MD','HTML','CSV','TEX','PLUGIN'].includes(this.kind)?chapterOffset(doc.text,section.row,offsets):Math.max(0,renderedText.indexOf(section.title.replace(/^#{1,6}\s+/,'')))}));this.renderedText=this.kind==='CSV'?this.csvIndex?.text||'':this.windowModel?doc.text:renderedText;
@@ -67,15 +67,58 @@ export class Reader {
     this.assets?.(content);if(this.kind==='HTML'){await new Promise(resolve=>setTimeout(resolve,180));if(epoch===this.epoch&&this.id===id)await this.html(doc,this.size,this.readingLayout);}
   }
   clock(){const clock=this.root.querySelector('#reader-clock');if(clock)clock.textContent=new Date().toLocaleTimeString(this.workspace().settings.language==='en'?'en-GB':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});}
-  renderChunk(index,content=this.root.querySelector('.reader-content')){this.chunk=index;const text=this.windowModel.textAt(index),sections=Writer.buildIndex(text,this.writer,chapterMatcher(this.writer)).sections;renderPlainChapters(content,text,sections,{...this.formatOptions(),formats:this.formats,base:this.windowModel.chunks[index].from});invalidateTextIndex(content);}
+  renderWindowChunk(index,content){
+    const model=this.windowModel,text=model.textAt(index);
+    if(this.windowSections?.model!==model)this.windowSections={model,sections:new Map()};
+    const cache=this.windowSections.sections;
+    if(!cache.has(index)){
+      cache.set(index,Writer.buildIndex(text,this.writer,chapterMatcher(this.writer)).sections);
+      if(cache.size>32)cache.delete(cache.keys().next().value);
+    }
+    renderPlainChapters(content,text,cache.get(index),{...this.formatOptions(),formats:this.formats,base:model.chunks[index].from});
+  }
+  renderChunk(index,content=this.root.querySelector('.reader-content')){
+    this.chunk=index;
+    this.renderWindowChunk(index,content);
+    invalidateTextIndex(content);
+  }
   renderScrollChunk(index,content=this.root.querySelector('.reader-content')){
     if(!content||!this.scrollState)return;this.scrollCenter=index;this.scrollFrom=Math.max(0,index-1);const end=Math.min(this.windowModel.chunks.length-1,index+1),fragment=document.createDocumentFragment(),top=document.createElement('div'),bottom=document.createElement('div'),wrappers=[];
     top.className=bottom.className='reader-scroll-spacer';top.setAttribute('aria-hidden','true');bottom.setAttribute('aria-hidden','true');fragment.append(top);
-    for(let i=this.scrollFrom;i<=end;i++){const wrapper=document.createElement('div');wrapper.className='reader-scroll-chunk';const text=this.windowModel.textAt(i);renderPlainChapters(wrapper,text,Writer.buildIndex(text,this.writer,chapterMatcher(this.writer)).sections,{...this.formatOptions(),formats:this.formats,base:this.windowModel.chunks[i].from});fragment.append(wrapper);wrappers.push({index:i,wrapper});}fragment.append(bottom);content.replaceChildren(fragment);invalidateTextIndex(content);
+    for(let i=this.scrollFrom;i<=end;i++){
+      const wrapper=document.createElement('div');
+      wrapper.className='reader-scroll-chunk';
+      this.renderWindowChunk(i,wrapper);
+      fragment.append(wrapper);
+      wrappers.push({index:i,wrapper});
+    }
+    fragment.append(bottom);content.replaceChildren(fragment);invalidateTextIndex(content);
     for(const {index,wrapper} of wrappers)this.scrollState.measured(index,wrapper.getBoundingClientRect().height);
     top.style.height=this.scrollState.prefix[this.scrollFrom]+'px';bottom.style.height=(this.scrollState.total-this.scrollState.prefix[end+1])+'px';
   }
-  measureChunks(key){if(this.measuringKey===key)return;this.measuringKey=key;const generation=this.measureGeneration=(this.measureGeneration||0)+1;clearTimeout(this.measureTimer);this.measureBox?.remove();const viewport=this.root.querySelector('.reader-viewport'),content=this.root.querySelector('.reader-content'),model=this.windowModel,counts=this.chunkCounts;const next=()=>{if(generation!==this.measureGeneration||!this.id)return;const index=counts.findIndex(value=>!Number.isFinite(value));if(index<0){this.measureBox?.remove();this.measureBox=null;this.capture();return;}const box=document.createElement('div');box.className='reader-measure';box.style.cssText=`position:absolute;left:0;top:0;width:${viewport.clientWidth}px;height:${viewport.clientHeight}px;visibility:hidden;pointer-events:none;overflow:hidden;contain:layout paint;`;const sample=content.cloneNode(false);sample.style.transform='';const text=model.textAt(index);renderPlainChapters(sample,text,Writer.buildIndex(text,this.writer,chapterMatcher(this.writer)).sections,{...this.formatOptions(),formats:this.formats,base:model.chunks[index].from});box.append(sample);viewport.append(box);this.measureBox=box;counts[index]=paginatedPages(sample,this.geometry);box.remove();this.measureBox=null;this.measureTimer=setTimeout(next,30);};this.measureTimer=setTimeout(next,300);}
+  measureChunks(key){
+    if(this.measuringKey===key)return;
+    this.measuringKey=key;
+    const generation=this.measureGeneration=(this.measureGeneration||0)+1;
+    clearTimeout(this.measureTimer);this.measureBox?.remove();
+    const viewport=this.root.querySelector('.reader-viewport'),content=this.root.querySelector('.reader-content'),counts=this.chunkCounts;
+    const next=()=>{
+      if(generation!==this.measureGeneration||!this.id)return;
+      const index=counts.findIndex(value=>!Number.isFinite(value));
+      if(index<0){this.measureBox?.remove();this.measureBox=null;this.capture();return;}
+      const box=document.createElement('div');
+      box.className='reader-measure';
+      box.style.cssText=`position:absolute;left:0;top:0;width:${viewport.clientWidth}px;height:${viewport.clientHeight}px;visibility:hidden;pointer-events:none;overflow:hidden;contain:layout paint;`;
+      const sample=content.cloneNode(false);
+      sample.style.transform='';
+      this.renderWindowChunk(index,sample);
+      box.append(sample);viewport.append(box);this.measureBox=box;
+      counts[index]=paginatedPages(sample,this.geometry);
+      box.remove();this.measureBox=null;
+      this.measureTimer=setTimeout(next,30);
+    };
+    this.measureTimer=setTimeout(next,300);
+  }
   async renderCsv(){
     const content=this.root.querySelector('.reader-content');if(!content)return;
     const doc=this.doc,epoch=this.epoch;this.csvGrid?.dispose();this.csvGrid=null;this.csvParser||=new CsvParser();

@@ -1,5 +1,5 @@
 import { documentDelimiter } from './csv.mjs';
-import { CsvParser, parseCsvModel, patchCsvModel, setCsvCell, insertCsvRow, csvColumns } from './csv-model.mjs';
+import { CsvParser, parseCsvModel, patchCsvModel, rememberCsvModel, setCsvCell, insertCsvRow, csvColumns } from './csv-model.mjs';
 import { CsvGrid, csvMetrics } from './csv-grid.mjs';
 import { csvGridEditing } from './csv-grid-editor.mjs';
 import { mountPlanningChrome } from './planning-chrome.mjs';
@@ -10,12 +10,12 @@ import { mountMenu } from './menu-controller.mjs';
 /** The source editor owns text, history and saving. Only transient view/draft state lives here. */
 export class CsvEditor {
   constructor(ports) { this.ports = ports; this.parser = new CsvParser(); this.epoch = 0; }
-  reset() { this.dispose(); this.docId = null; this.active = null; this.anchor = null; this.sortOrder = null; this.query = ''; }
+  reset() { this.dispose(); this.docId = null; this.active = null; this.anchor = null; this.sortOrder = this.rowOrder = null; this.query = ''; }
   dispose() {
     this.closeMenu?.();
     this.ports.root.removeAttribute('aria-busy');
     this.epoch++; this.parser.cancel(); this.events?.abort(); this.grid?.dispose(); if (this.grid) this.grid.disposed = true;
-    this.ports.root.planningChromeDispose?.(); clearTimeout(this.pressTimer); clearTimeout(this.keyboardTimer); this.grid = null; this.editing = null; this.space = false; this.pending = false;
+    this.ports.root.planningChromeDispose?.(); clearTimeout(this.pressTimer); clearTimeout(this.keyboardTimer); this.grid = null; this.editing = null; this.space = false; this.pending = false; this.model = this.findResults = this.findCursor = this.selectionStats = this.selectionPaint = null;
   }
   /** A toolbar control: on phones mountPlanningChrome moves the bottom actions out of the panel. */
   control(id) { const p = this.ports; return p.root.querySelector('#csv-' + id) || p.root.planningBottomActions?.querySelector('#csv-' + id) || null; }
@@ -28,10 +28,10 @@ export class CsvEditor {
     // An asynchronous parse never publishes into a different document, source or mount.
     if (source.length >= 262144) p.root.innerHTML = `<div class="csv-loading" role="status">${t('正在读取表格…')}</div>`;
     let model;
-    try { model = source.length < 262144 ? parseCsvModel(source, documentDelimiter(doc, source)) : await this.parser.parse(source, documentDelimiter(doc, source)); }
+    try { model = await this.parser.parse(source, documentDelimiter(doc, source)); }
     catch (error) { if (epoch === this.epoch) p.fail(error); return; }
     if (!model || epoch !== this.epoch || p.doc() !== doc || p.source() !== source) return;
-    this.model = model; this.rows = model.rows;
+    this.model = model;
     if (model.error) {
       p.root.innerHTML = `<section class="csv-panel"><div class="csv-error" role="alert"><span>${p.escape(t(model.error))} · ${t('行')} ${model.line} · ${t('列')} ${model.column}</span><button id="csv-source">${t('在源码中定位')}</button></div></section>`;
       p.root.querySelector('#csv-source').onclick = () => p.sourceMode(model.offset); return;
@@ -62,11 +62,11 @@ export class CsvEditor {
     bind('zoom-in', () => this.grid.zoom(this.grid.plane.scale * 1.2)); bind('zoom-out', () => this.grid.zoom(this.grid.plane.scale / 1.2)); bind('zoom', () => this.zoomMenu());
     bind('reset-widths', () => { this.state.widths = []; this.refreshGrid(); this.saveView(); });
     bind('reset-order', () => { this.sortOrder = null; this.refreshGrid(); });
-    bind('find-next', () => this.search(true)); bind('find-close', () => { p.root.querySelector('.csv-find').hidden = true; p.root.querySelector('#csv-search').value = ''; p.root.querySelector('#csv-filter').checked = false; this.query = ''; this.refreshGrid(); });
+    bind('find-next', () => this.search(true)); bind('find-close', () => { const search = p.root.querySelector('.csv-find'); search.hidden = true; search.querySelector('#csv-search').value = ''; search.querySelector('#csv-filter').checked = false; this.query = ''; this.findResults = this.findCursor = null; this.refreshGrid(); });
     p.root.querySelector('#csv-search').oninput = () => this.search(); p.root.querySelector('#csv-search').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); this.search(true); } if (e.key === 'Escape') p.root.querySelector('#csv-find-close').click(); };
-    p.root.querySelector('#csv-filter').onchange = () => { this.refreshGrid(); this.search(); };
+    p.root.querySelector('#csv-filter').onchange = () => this.search(false, true);
     p.root.querySelector('#csv-overview-threshold').onchange = e => { this.state.overviewThreshold = Number(e.target.value); this.grid.paint(); this.saveView(); };
-    p.root.querySelector('#csv-delimiter').onchange = e => { const next = parseCsvModel(p.source(), e.target.value); if (next.error) { e.target.value = model.delimiter; p.fail(Error(t(next.error))); return; } doc.delimiter = e.target.value; p.save(); this.render(); };
+    p.root.querySelector('#csv-delimiter').onchange = e => { const next = parseCsvModel(p.source(), e.target.value); if (next.error) { e.target.value = model.delimiter; p.fail(Error(t(next.error))); return; } rememberCsvModel(next); doc.delimiter = e.target.value; p.save(); this.render(); };
     window.addEventListener('keyup', e => { if (e.key === ' ') this.space = false; }, { signal: this.events.signal });
     window.addEventListener('blur', () => { this.space = false; this.cancelPointer(); }, { signal: this.events.signal });
     document.addEventListener('pointerdown', e => { if (!e.target.closest('.csv-context-menu')) this.closeMenu?.(); }, { signal: this.events.signal });
@@ -79,34 +79,44 @@ export class CsvEditor {
     if (reveal) this.select(reveal.row, reveal.column, !!reveal.extend, reveal.reveal !== false, { focus: reveal.focus !== false }); this.showSelection();
     if (this.query) { p.root.querySelector('#csv-search').value = this.query; this.search(); }
   }
+  gridOrder(header) {
+    const count = this.model.rows.length;
+    if (this.rowOrder?.length !== count) this.rowOrder = this.model.rows.map((_,row)=>row);
+    const order = this.sortOrder || this.rowOrder;
+    const matchedRows = this.ports.root.querySelector('#csv-filter')?.checked ? this.csvFindResults()?.rows : null;
+    if (!this.sortOrder && !header && !matchedRows) return order;
+    return order.filter(row=>row<count&&(!header||row!==0)&&(!matchedRows||matchedRows.has(row)));
+  }
   mountGrid() {
-    const doc = this.ports.doc(), filtered = this.ports.root.querySelector('#csv-filter')?.checked;
-    let order = this.sortOrder?.filter(r => r < this.model.rows.length) || this.model.rows.map((_, r) => r);
-    order = order.filter(r => (!doc.csvHeader || r !== 0) && (!filtered || !this.query || this.model.rows[r].some(v => v.toLocaleLowerCase().includes(this.query))));
-    this.grid = new CsvGrid(this.ports.root.querySelector('.csv-grid-mount'), { model: this.model, state: this.state, header: !!doc.csvHeader, order,
+    const header = !!this.ports.doc().csvHeader;
+    this.grid = new CsvGrid(this.ports.root.querySelector('.csv-grid-mount'), { model: this.model, state: this.state, header, order:this.gridOrder(header),
       onView: () => this.saveView(), onPaint: () => { if (this.grid) this.showSelection(); }, onOverview: hit => this.select(hit.row, hit.column), onPinch: () => this.cancelPointer(),
       canPan: e => !e.target.closest('[data-selection-handle],[data-resize-column]') && !this.dragSelection && (e.pointerType === 'touch' ? !this.editing && !this.composing : e.button === 1 || this.space || !this.grid?.hit(e)),
     });
   }
-  refreshGrid() { if (this.editing) this.commit(); this.grid?.dispose(); if (this.grid) this.grid.disposed = true; this.grid = null; this.mountGrid(); this.showSelection(); }
+  refreshGrid() {
+    if (this.editing && this.commit()) return;
+    if (!this.grid) return;
+    const header = !!this.ports.doc().csvHeader;
+    this.grid.update(this.model,this.gridOrder(header),header);
+  }
   rebuildMetrics() { this.grid.metrics = csvMetrics(this.model.rows, this.model.columns, this.state.widths, this.grid.order); }
   async reload(changes, reveal) {
     const p = this.ports, doc = p.doc(), source = p.source(), epoch = ++this.epoch;
     this.pending = true; p.root.setAttribute('aria-busy', 'true');
     for (const id of ['add-row', 'add-column', 'delete-row', 'delete-column']) this.control(id).disabled = true;
     try {
-      const model = patchCsvModel(this.model, changes, source) || await this.parser.parse(source, this.model.delimiter);
+      const model = rememberCsvModel(patchCsvModel(this.model, changes, source)) || await this.parser.parse(source, this.model.delimiter);
       if (!model || epoch !== this.epoch || p.doc() !== doc || p.source() !== source || !this.grid) return;
       if (model.error) { await this.render(); return; }
       const columns = this.model.columns;
       // All structural entry points (menus, toolbar, paste) share this invalidation.
       if (model.rows.length !== this.model.rows.length) this.sortOrder = null;
-      this.model = model; this.rows = model.rows; doc.csvFormat = { ...model.format };
+      this.model = model; doc.csvFormat = { ...model.format };
       if (columns !== model.columns) this.state.widths = [];
-      let order = this.sortOrder || model.rows.map((_, r) => r);
-      const filtered = p.root.querySelector('#csv-filter').checked;
-      order = order.filter(r => r < model.rows.length && (!doc.csvHeader || r !== 0) && (!filtered || !this.query || model.rows[r].some(v => v.toLocaleLowerCase().includes(this.query))));
-      this.grid.update(model, order);
+      const header = !!doc.csvHeader;
+      this.grid.update(model, this.gridOrder(header), header);
+      p.root.querySelector('#csv-find-count').textContent = String(this.csvFindResults()?.cells.size || 0);
       if (this.active && (this.active.row >= model.rows.length || this.active.column >= model.columns)) this.active = this.anchor = null;
       if (reveal) this.select(reveal.row, reveal.column, !!reveal.extend, reveal.reveal !== false, { focus: reveal.focus !== false });
       this.showSelection();

@@ -13,13 +13,42 @@ const seed={version:1,documents:[{id:'book',name:'航程.txt',path:'航程.txt',
 const server=await startSourceAppServer(),browser=await launchBrowser();
 try{for(const [width,height,theme] of [[1280,850,'light'],[1280,850,'dark'],[390,844,'light'],[390,844,'dark'],[320,640,'light'],[844,390,'light']]){
  const context=await browser.newContext({viewport:{width,height},hasTouch:width<900,isMobile:width<=600});await noMotion(context);
- await context.addInitScript(seed=>{if(!localStorage.getItem('wenzhou.workspace'))localStorage.setItem('wenzhou.workspace',JSON.stringify(seed));let visualHeight=null;const visual=new EventTarget();Object.defineProperties(visual,{height:{get:()=>visualHeight??innerHeight},width:{get:()=>innerWidth},scale:{value:1},offsetTop:{value:0},offsetLeft:{value:0}});Object.defineProperty(window,'visualViewport',{value:visual,configurable:true});window.setTestKeyboardHeight=value=>{visualHeight=value;visual.dispatchEvent(new Event('resize'));};},{...seed,settings:{theme}});
+ await context.addInitScript(seed=>{if(!localStorage.getItem('wenzhou.workspace'))localStorage.setItem('wenzhou.workspace',JSON.stringify(seed));let visualHeight=null,visualTop=0;const visual=new EventTarget();Object.defineProperties(visual,{height:{get:()=>visualHeight??innerHeight},width:{get:()=>innerWidth},scale:{value:1},offsetTop:{get:()=>visualTop},offsetLeft:{value:0}});Object.defineProperty(window,'visualViewport',{value:visual,configurable:true});window.setTestKeyboardHeight=(value,top=0)=>{visualHeight=value;visualTop=top;visual.dispatchEvent(new Event('resize'));};},{...seed,settings:{theme}});
  const page=await context.newPage(),errors=[],prefix=`${width}-${height}-${theme}`;page.on('pageerror',e=>errors.push(e.message));
  const shot=async name=>{await settled(page);await page.screenshot({path:`${out}/${prefix}-${name}.png`});};
  const back=async()=>{assert.equal(await page.evaluate(()=>wenzhouBack()),true);await settled(page);};
  const bounds=async()=>{await settled(page);const geometry=await page.locator('#dialog').evaluate(dialog=>{const r=dialog.getBoundingClientRect(),body=dialog.querySelector('#dialog-body').getBoundingClientRect(),save=dialog.querySelector('#dialog-submit'),cancel=dialog.querySelector('#dialog-cancel'),isSettings=dialog.classList.contains('settings-dialog'),button=isSettings?dialog.querySelector('#dialog-close'):save.hidden?cancel:save,b=button.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,top:r.top,visual:visualViewport.height,width:innerWidth,bodyBottom:body.bottom,isSettings,buttonTop:b.top,reachable:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)?.closest('button')===button,overflow:dialog.scrollWidth>dialog.clientWidth+1};});assert.ok(geometry.left>=0&&geometry.right<=geometry.width+1&&geometry.top>=0&&geometry.bottom<=geometry.visual+1,JSON.stringify(geometry));assert.ok((geometry.isSettings||geometry.bodyBottom<=geometry.buttonTop+1)&&geometry.reachable&&!geometry.overflow,JSON.stringify(geometry));};
  try{
   await page.goto(server.url+'/?ui='+(width<900?'android':'harmonyos'));await page.waitForFunction(()=>window.velaReady);await openRecentFile(page,page.locator('[data-recent=book]'));
+  if((width===390&&theme==='light')||width===844){
+   await page.locator('#mobile-library').click();
+   await page.locator('#doc-search').focus();
+   await page.locator('#doc-search').fill('航程');
+   const drawerBounds=async expectedTop=>page.evaluate(top=>{
+    const root=document.querySelector('#app').getBoundingClientRect(),drawer=document.querySelector('#library-shell').getBoundingClientRect(),field=document.querySelector('#doc-search').getBoundingClientRect(),opener=document.querySelector('#mobile-library'),anchor=opener.getBoundingClientRect();
+    return {rootTop:root.top,rootHeight:root.height,drawerTop:drawer.top,drawerBottom:drawer.bottom,drawerHeight:drawer.height,fieldTop:field.top,fieldBottom:field.bottom,anchorBottom:anchor.bottom,visibleBottom:top+240,openerReachable:document.elementFromPoint(anchor.x+anchor.width/2,anchor.y+anchor.height/2)?.closest('button')===opener,documentY:scrollY};
+   },expectedTop);
+   const assertDrawer=async top=>{
+    await settled(page);
+    const result=await drawerBounds(top);
+    assert.ok(result.rootHeight===240&&result.rootTop===top&&result.drawerHeight>=64,JSON.stringify(result));
+    assert.ok(result.drawerTop>=result.anchorBottom-1&&result.drawerBottom<=result.visibleBottom+1,JSON.stringify(result));
+    assert.ok(result.fieldTop>=result.drawerTop-1&&result.fieldBottom<=result.drawerBottom+1&&result.openerReachable&&result.documentY===0,JSON.stringify(result));
+   };
+   await page.evaluate(()=>setTestKeyboardHeight(240,14));
+   await page.waitForFunction(()=>document.body.dataset.keyboard==='true');
+   await assertDrawer(14);
+   await page.evaluate(()=>setTestKeyboardHeight(null));
+   await page.waitForFunction(()=>document.body.dataset.keyboard==='false');
+   await page.setViewportSize({width,height:240});
+   await page.waitForFunction(()=>document.body.dataset.keyboard==='true'&&document.documentElement.style.getPropertyValue('--visual-bottom')==='0px');
+   await assertDrawer(0);
+   assert.equal(await page.locator('#doc-search').inputValue(),'航程');
+   await page.setViewportSize({width,height});
+   await page.waitForFunction(()=>document.body.dataset.keyboard==='false');
+   await page.locator('#doc-search').fill('');
+   await page.locator('#mobile-library').click();
+  }
   await page.keyboard.press('Control+n');await page.locator('#dialog [name=name]').fill('新航程.txt');assert.equal(await page.locator('#dialog').getAttribute('aria-labelledby'),'dialog-title');await bounds();await shot('new-file');if(width===390&&theme==='light'){await page.setViewportSize({width:844,height:390});await bounds();assert.equal(await page.locator('#dialog [name=name]').inputValue(),'新航程.txt');await page.setViewportSize({width,height});await bounds();}
   await page.locator('#dialog [name=name]').fill('错误/文件.txt');await page.locator('#dialog-submit').click();await page.waitForFunction(()=>document.querySelector('#dialog-error').textContent.length>0);assert.equal(await page.locator('#dialog [name=name]').inputValue(),'错误/文件.txt');assert.equal(await page.locator('#dialog').getAttribute('aria-busy'),'false');await bounds();await shot('validation');
   await page.locator('#dialog [name=name]').fill('新航程.txt');const visibleHeight=Math.min(430,height-130);

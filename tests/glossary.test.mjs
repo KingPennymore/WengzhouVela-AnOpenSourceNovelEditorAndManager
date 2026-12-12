@@ -5,6 +5,7 @@ import {CompletionContext} from '@codemirror/autocomplete';
 import {parseGlossary,glossaryText,createGlossary,glossaryPaths,glossaryTerms,glossaryCompletion} from '../web/glossary.mjs';
 import {createVelaV2,velaText,parseVela,rewriteVelaFiles} from '../web/vela.mjs';
 import {fileKind} from '../web/model.mjs';
+import {glossaryKeywords,matchesGlossary} from '../web/glossary-search.mjs';
 test('术语库格式、别名、重复保护及未知字段保留',()=>{
   for(const name of ['词库.gly','Terms.GLOSSARY'])assert.equal(fileKind(name),'GLY');
   const value={...createGlossary('航程'),extension:{keep:true},entries:[{term:'林舟',definition:'记录者',aliases:['舟','舟'],category:'人物'}]};
@@ -33,3 +34,18 @@ test('多个术语库按配置顺序读取，重复词条合并并显示全部�
 });
 
 test('手动补全有前缀时不混入无关术语，空白处仍能浏览术语',()=>{const entries=[{term:'林舟',aliases:[]}];const query=text=>glossaryCompletion(new CompletionContext(EditorState.create({doc:text}),text.length,true),entries);assert.equal(query('星'),null);assert.equal(query(' ').options[0].label,'林舟');});
+
+test('search reflects in-place changes to a term, definition and aliases',()=>{
+  const entry={term:'Pilot',definition:'Keeper of the northern lighthouse',aliases:['Captain']};
+  const match=query=>matchesGlossary(entry,glossaryKeywords(query));
+  assert.equal(match('CAPTAIN lighthouse'),true);
+  assert.equal(match('captain LighthOuse'),true);
+  entry.aliases[0]='Navigator';
+  assert.equal(match('captain'),false);
+  assert.equal(match('navigator lighthouse'),true);
+  entry.definition='Keeper of the northern harbor';
+  entry.term='Warden';
+  assert.equal(match('pilot'),false);
+  assert.equal(match('navigator warden harbor'),true);
+  assert.equal(match(''),true);
+});

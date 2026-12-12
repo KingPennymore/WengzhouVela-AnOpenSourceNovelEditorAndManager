@@ -6,6 +6,13 @@ import {documentPath} from './workspace.mjs';
 import {native,transport} from './platform.mjs';
 import {TexAssets} from './tex-component.mjs';
 import {textBytes,MB} from './text-utils.mjs';
+
+const texSource=/\.(tex|ltx|latex|sty|cls|bib|bst|def|cfg|clo|fd|ist|csv|txt|tsv|dat)$/i;
+const texAsset=/\.(png|jpe?g|pdf|eps|svg|otf|ttf|woff|sty|cls|bib|bst|def|cfg|clo|fd|ist|tex|dat)$/i;
+function checkCancelled(signal){
+  if(signal?.aborted)throw new Error(t('编译已取消'));
+}
+
 export class TexCompiler {
   constructor(host){
     this.host=host;
@@ -32,7 +39,7 @@ export class TexCompiler {
     record.sourceComponent=runtime.records.some(item=>item.manifest.id==='vela.component.tex')?'vela.component.tex':'vela.component.tex.chinese';
     await runtime.install(record);
   }
-  async project(doc){
+  async project(doc,signal){
     const workspace=this.host.workspace(),
       path=documentPath(doc),
       config=this.host.project(doc),
@@ -40,18 +47,26 @@ export class TexCompiler {
       prefix=folder?folder+'/':'',
       entry=path.slice(prefix.length);
     const files=await texPackageFiles(this.host.plugins().records);
+    checkCancelled(signal);
     let total=Object.values(files).reduce((size,data)=>size+data.byteLength,0);
     const add=(name,data)=>{
       total+=typeof data==='string'?textBytes(data):data.byteLength;
       if(total>160*MB)throw new Error(t('TeX 工程和宏包超过 160 MB'));
       files[name]=data;
     };
-    for(const item of workspace.documents.filter(item=>!prefix||documentPath(item).startsWith(prefix))){
-      if(/\.(tex|ltx|latex|sty|cls|bib|bst|def|cfg|clo|fd|ist|csv|txt|tsv|dat)$/i.test(item.name))add(documentPath(item).slice(prefix.length),item.text);
+    for(const item of workspace.documents){
+      if(!texSource.test(item.name))continue;
+      const source=documentPath(item);
+      if(source.startsWith(prefix))add(source.slice(prefix.length),item.text);
     }
-    if(native)for(const item of (workspace.entries||[]).filter(item=>!item.directory&&(!prefix||item.path.startsWith(prefix))&&/\.(png|jpe?g|pdf|eps|svg|otf|ttf|woff|sty|cls|bib|bst|def|cfg|clo|fd|ist|tex|dat)$/i.test(item.path))){
-      if(files[item.path.slice(prefix.length)]!==undefined)continue;
-      add(item.path.slice(prefix.length),fromBase64(await transport('readWorkspaceFile',{path:item.path})));
+    if(native)for(const item of workspace.entries||[]){
+      if(item.directory||!item.path.startsWith(prefix)||!texAsset.test(item.path))continue;
+      const name=item.path.slice(prefix.length);
+      if(files[name]!==undefined)continue;
+      checkCancelled(signal);
+      const data=await transport('readWorkspaceFile',{path:item.path});
+      checkCancelled(signal);
+      add(name,fromBase64(data));
     }
     const main=config?.config?.formats?.latex?.main||entry.replace(/\.(tex|ltx|latex)$/i,'.tex');
     if(main===entry||!config?.config?.formats?.latex?.main)files[main]=doc.text;
@@ -67,10 +82,11 @@ export class TexCompiler {
     }
   }
   async compileDocument(doc,{engine='xetex',onLog=()=>{},signal}={}){
-    if(signal?.aborted)throw new Error(t('编译已取消'));
+    checkCancelled(signal);
     await this.installChinese();
-    const project=await this.project(doc),typesetter=await this.engine();
-    if(signal?.aborted)throw new Error(t('编译已取消'));
+    checkCancelled(signal);
+    const [project,typesetter]=await Promise.all([this.project(doc,signal),this.engine()]);
+    checkCancelled(signal);
     const job=typesetter.typeset({engine,...project,passes:'auto',bibliography:'auto',index:'auto'});
     this.active.add(job);
     job.onLog(onLog);

@@ -16,9 +16,18 @@ VelaPlugins.register(ID,{activate(vela){
  vela.commands.register({id:'new',title:'电子书制作：新建书籍',run:()=>make()});
  vela.commands.register({id:'from-document',title:'电子书制作：从当前文稿创建',run:()=>make(true)});
  vela.ui.addButton({id:'new-book',title:'电子书制作',icon:'newFile',location:'top-toolbar',run:()=>make(true)});
+ let readingSource,readingBook;
+ const bookForReading=source=>{
+  if(!readingBook||source!==readingSource){
+   readingBook=parseBook(source);
+   readingSource=source;
+  }
+  return readingBook;
+ };
+ vela.dispose(()=>{readingSource=readingBook=undefined;});
  vela.formats.register({id:'vela.epub.studio',extensions:['.epub'],sourceExtensions:['.vepub'],maxImportBytes:32*1024*1024,
   importBytes(bytes,name,{signal}={}){signal?.throwIfAborted();return {name:name.replace(/\.epub$/i,'.vepub'),text:sourceText(importEpub(bytes))};},
-  validate:parseBook,plainText:source=>plainText(parseBook(source)),toHtml:source=>readingHtml(parseBook(source)),
+  validate:parseBook,plainText:source=>plainText(bookForReading(source)),toHtml:source=>readingHtml(bookForReading(source)),
   render(options){return renderStudio(vela,options,loadPaged);}
  });
 }});

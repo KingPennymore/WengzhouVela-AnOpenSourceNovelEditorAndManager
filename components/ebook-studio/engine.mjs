@@ -40,12 +40,13 @@ export function importEpub(bytes){
  const packagePath=relativePath('',root?.getAttribute('full-path')||'');if(!files[packagePath])throw Error('EPUB 包文件缺失。');
  const book={version:1,kind:'vela-ebook',packagePath,files:Object.fromEntries(Object.entries(files).map(([name,value])=>[name,encode64(value)])),chapters:[],metadata:{},template:'original'};
  const {opf,spine,items}=packageInfo(book),nav=[...items.values()].find(item=>item.properties.split(/\s+/).includes('nav')),labels=new Map();
- if(nav&&files[nav.path])for(const a of elements(parseXml(readText(book,nav.path)),'a')){try{labels.set(relativePath(nav.path,a.getAttribute('href')||''),a.textContent.trim());}catch{}}
+ if(nav&&files[nav.path])for(const a of elements(parseXml(utf8.decode(files[nav.path])),'a')){try{labels.set(relativePath(nav.path,a.getAttribute('href')||''),a.textContent.trim());}catch{}}
  for(const ref of elements(spine,'itemref')){
   const id=ref.getAttribute('idref'),item=items.get(id);if(!item||!files[item.path])throw Error('EPUB 阅读顺序引用了缺失资源。');
   if(!['application/xhtml+xml','text/html'].includes(item.type))throw Error('首版支持 HTML 正文 EPUB，暂不支持 SVG 等固定版面正文。');
-  const html=new DOMParser().parseFromString(readText(book,item.path),'text/html');
-  book.chapters.push({id,path:item.path,title:labels.get(item.path)||html.querySelector('h1,h2,title')?.textContent.trim()||'第 '+(book.chapters.length+1)+' 章'});
+  const text=utf8.decode(files[item.path]);
+  const title=labels.get(item.path)||new DOMParser().parseFromString(text,'text/html').querySelector('h1,h2,title')?.textContent.trim()||'第 '+(book.chapters.length+1)+' 章';
+  book.chapters.push({id,path:item.path,title});
  }
  if(!book.chapters.length)throw Error('EPUB 没有可编辑的章节。');
  book.metadata={title:first(opf,'title')?.textContent||'未命名书籍',author:elements(opf,'creator').map(n=>n.textContent).join('、'),language:first(opf,'language')?.textContent||'zh-CN',identifier:first(opf,'identifier')?.textContent||'urn:uuid:'+crypto.randomUUID(),description:first(opf,'description')?.textContent||''};
@@ -104,17 +105,17 @@ export function exportEpub(book){
  return zipSync(files,{level:6});
 }
 export function imageMime(path){return /\.png$/i.test(path)?'image/png':/\.jpe?g$/i.test(path)?'image/jpeg':/\.gif$/i.test(path)?'image/gif':/\.webp$/i.test(path)?'image/webp':/\.svg$/i.test(path)?'image/svg+xml':/\.woff2?$/i.test(path)?'font/woff2':/\.otf$/i.test(path)?'font/otf':/\.ttf$/i.test(path)?'font/ttf':'application/octet-stream';}
-export function previewChapter(book,chapter,{urls=new Map(),createUrl}={}){
+export function previewChapter(book,chapter,{urls=new Map(),createUrl,includeResources=true}={}){
  const doc=new DOMParser().parseFromString(readText(book,chapter.path),'text/html');
  doc.querySelectorAll('script,iframe,object,embed,form,input,button,meta,base,link:not([rel="stylesheet"])').forEach(node=>node.remove());
- const resource=(base,href)=>{try{const path=relativePath(base,href);if(!Object.hasOwn(book.files,path))return '';if(!urls.has(path))urls.set(path,createUrl?createUrl(new Blob([decode64(book.files[path])],{type:imageMime(path)})):'data:'+imageMime(path)+';base64,'+book.files[path]);return urls.get(path);}catch{return '';}};
+ const resource=(base,href)=>{if(!includeResources)return '';try{const path=relativePath(base,href);if(!Object.hasOwn(book.files,path))return '';if(!urls.has(path))urls.set(path,createUrl?createUrl(new Blob([decode64(book.files[path])],{type:imageMime(path)})):'data:'+imageMime(path)+';base64,'+book.files[path]);return urls.get(path);}catch{return '';}};
  const css=(text,path)=>text.replace(/@import\s+[^;]+;?/gi,'').replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi,(_all,_q,href)=>'url("'+resource(path,href)+'")');
  let styles='';for(const link of doc.querySelectorAll('link')){try{const path=relativePath(chapter.path,link.getAttribute('href')||'');if(book.files[path])styles+=css(readText(book,path),path)+'\n';}catch{}link.remove();}for(const style of doc.querySelectorAll('style')){styles+=css(style.textContent,chapter.path)+'\n';style.remove();}
  for(const node of doc.querySelectorAll('*')){for(const attr of [...node.attributes]){if(/^on/i.test(attr.name)||['srcdoc','srcset','action','formaction','xlink:href'].includes(attr.name))node.removeAttribute(attr.name);else if(attr.name==='style')node.setAttribute('style',css(attr.value,chapter.path));}if(node.hasAttribute('src')){const value=resource(chapter.path,node.getAttribute('src'));if(value)node.setAttribute('src',value);else node.removeAttribute('src');}if(node.hasAttribute('href'))node.removeAttribute('href');}
  styles+=TEMPLATES[book.template].css;return {html:doc.body.innerHTML,css:styles,urls};
 }
 export function previewDocument(book,chapter,options){const {html,css}=previewChapter(book,chapter,options);return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src blob: data:; font-src blob: data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:24px;overflow-wrap:anywhere}img{max-width:100%}'+css.replace(/<\/style/gi,'<\\/style')+'</style></head><body>'+html+'</body></html>';}
-export function readingHtml(book){return book.chapters.map(c=>{const {html}=previewChapter(book,c,{createUrl:()=>''});return '<section>'+html+'</section>';}).join('\n');}
+export function readingHtml(book){return book.chapters.map(c=>{const {html}=previewChapter(book,c,{includeResources:false});return '<section>'+html+'</section>';}).join('\n');}
 export function mobiPayload(book){
  const assets=[],names=new Map();for(const [path,data] of Object.entries(book.files))if(/\.(png|jpe?g|gif)$/i.test(path)){const name='image-'+assets.length+path.slice(path.lastIndexOf('.'));names.set(path,name);assets.push({name,data});}
  const chapters=book.chapters.map(chapter=>{const doc=new DOMParser().parseFromString(chapterBody(book,chapter),'text/html');doc.querySelectorAll('script,style,iframe,object,embed,link').forEach(n=>n.remove());for(const image of doc.querySelectorAll('img')){let name;try{name=names.get(relativePath(chapter.path,image.getAttribute('src')||''));}catch{}if(name)image.setAttribute('src',name);else image.remove();}return {title:chapter.title,html:doc.body.innerHTML};});

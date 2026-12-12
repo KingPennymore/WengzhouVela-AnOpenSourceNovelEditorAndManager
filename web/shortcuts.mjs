@@ -1,4 +1,5 @@
-import {t} from './i18n.mjs';
+import {t,say} from './i18n.mjs';
+const writingShortcut=(id,binding,keys,name)=>Object.defineProperty([id,binding,keys],3,{get:name,enumerable:true});
 export const shortcuts=[
   Object.defineProperty(['add-glossary','Mod-Alt-g','Ctrl+Alt+G'],3,{get:()=>t('选中词加入术语库'),enumerable:true}),
   Object.defineProperty(['quick-save','Mod-s','Ctrl+S'],3,{get:()=>t('保存'),enumerable:true}),
@@ -12,6 +13,20 @@ export const shortcuts=[
   Object.defineProperty(['outline-toggle','Mod-Shift-o','Ctrl+Shift+O'],3,{get:()=>t('章节目录'),enumerable:true}),
   Object.defineProperty(['search-editor','Mod-f','Ctrl+F'],3,{get:()=>t('查找与替换'),enumerable:true}),
   Object.defineProperty(['toggle-display','Mod-Shift-p','Ctrl+Shift+P'],3,{get:()=>t('预览 / 源码'),enumerable:true}),
+  Object.defineProperty(['writing-window-focus','Mod-Alt-f','Ctrl+Alt+F'],3,{get:()=>t('切换编辑窗口'),enumerable:true}),
+  writingShortcut('workbench-add','Mod-Alt-w','Ctrl+Alt+W',()=>say('新增工作台窗口','Add workbench pane')),
+  writingShortcut('workbench-pane-menu','Mod-Alt-x','Ctrl+Alt+X',()=>say('打开窗口菜单','Open window menu')),
+  writingShortcut('workbench-save','Mod-Alt-s','Ctrl+Alt+S',()=>say('保存窗口组预设','Save window group preset')),
+  writingShortcut('workbench-cycle','Mod-Alt-y','Ctrl+Alt+Y',()=>say('切换工作台布局','Cycle workbench layout')),
+  writingShortcut('workbench-maximize','Mod-Alt-m','Ctrl+Alt+M',()=>say('最大化或恢复活动窗口','Maximize or restore active pane')),
+  writingShortcut('workbench-float','Mod-Alt-e','Ctrl+Alt+E',()=>say('切换活动窗口浮动','Toggle active pane floating')),
+  writingShortcut('workbench-temporary','Mod-Alt-o','Ctrl+Alt+O',()=>say('切换临时工作台','Toggle temporary workbench')),
+  writingShortcut('workbench-prev','Alt-Shift-ArrowLeft','Alt+Shift+←',()=>say('向前移动活动窗口','Move active pane earlier')),
+  writingShortcut('workbench-next','Alt-Shift-ArrowRight','Alt+Shift+→',()=>say('向后移动活动窗口','Move active pane later')),
+  writingShortcut('workbench-quick-top','Mod-Alt-ArrowUp','Ctrl+Alt+↑',()=>say('切换上方参考页组','Toggle top reference group')),
+  writingShortcut('workbench-quick-bottom','Mod-Alt-ArrowDown','Ctrl+Alt+↓',()=>say('切换下方参考页组','Toggle bottom reference group')),
+  writingShortcut('workbench-quick-left','Mod-Alt-ArrowLeft','Ctrl+Alt+←',()=>say('切换左侧参考页组','Toggle left reference group')),
+  writingShortcut('workbench-quick-right','Mod-Alt-ArrowRight','Ctrl+Alt+→',()=>say('切换右侧参考页组','Toggle right reference group')),
   Object.defineProperty(['focus-toggle','F11','F11'],3,{get:()=>t('专注模式'),enumerable:true}),
   Object.defineProperty(['theme','Mod-Alt-t','Ctrl+Alt+T'],3,{get:()=>t('外观模式'),enumerable:true}),
   Object.defineProperty(['settings','Mod-,','Ctrl+,'],3,{get:()=>t('编辑器设置'),enumerable:true}),
@@ -35,7 +50,7 @@ export const shortcuts=[
   Object.defineProperty(['md-task','Mod-Alt-8','Ctrl+Alt+8'],3,{get:()=>t('Markdown 任务列表'),enumerable:true}),
   Object.defineProperty(['md-quote','Mod-Alt-q','Ctrl+Alt+Q'],3,{get:()=>t('Markdown 引用'),enumerable:true}),
   Object.defineProperty(['format-emphasis','Mod-Shift-e','Ctrl+Shift+E'],3,{get:()=>t('TXT 着重号'),enumerable:true}),
-  Object.defineProperty(['format-center','Mod-Alt-e','Ctrl+Alt+E'],3,{get:()=>t('TXT 居中'),enumerable:true})
+  Object.defineProperty(['format-center','Mod-Alt-0','Ctrl+Alt+0'],3,{get:()=>t('TXT 居中'),enumerable:true})
 ];
 export function matchesKey(event,binding){
   const parts=binding.split('-'),

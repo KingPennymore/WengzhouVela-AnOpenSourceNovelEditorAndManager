@@ -70,10 +70,10 @@ export class DocumentService{
   }
   changeTree(doc,tree,changes=[]){
     this.register(doc);
-    const workspace=this.workspace(),anchors=workspace.annotations?.[doc.id];
-    if(this.outlineAnchors.entries(doc).length)this.outlineAnchors.changed(doc,changes,doc.text,tree.toString());
-    if(anchors?.length)workspace.annotations[doc.id]=remapAnchors(anchors,changes,doc.text,tree.toString());
-    let memo;
+    const workspace=this.workspace(),anchors=workspace.annotations?.[doc.id],outlineEntries=this.outlineAnchors.entries(doc);
+    let memo=outlineEntries.length||anchors?.length?tree.toString():undefined;
+    if(outlineEntries.length)this.outlineAnchors.changed(doc,changes,doc.text,memo,outlineEntries);
+    if(anchors?.length)workspace.annotations[doc.id]=remapAnchors(anchors,changes,doc.text,memo);
     Object.defineProperty(doc,'text',{configurable:true,enumerable:true,get(){
       return memo??(memo=tree.toString());
     },set(value){
@@ -83,6 +83,7 @@ export class DocumentService{
     doc.updatedAt=this.clock();
     this.dirty.add(doc.id);
     this.flushOutlineAnchors();
+    return outlineEntries.length>0;
   }
   flushOutlineAnchors(){
     for(const {doc,text} of this.outlineAnchors.updates()){

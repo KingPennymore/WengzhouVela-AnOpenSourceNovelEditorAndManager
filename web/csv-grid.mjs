@@ -6,6 +6,12 @@ import { t } from './i18n.mjs';
 
 export const CSV_GUTTER = 48, CSV_HEADING = 34;
 const rowHeights = new WeakMap();
+const estimatedWidths = new WeakMap();
+function rowPositions(order) {
+  const result = new Map();
+  order.forEach((row,index)=>result.set(row,index));
+  return result;
+}
 export function prefixSizes(sizes) { const prefix = [0]; for (const size of sizes) prefix.push(prefix.at(-1) + size); return prefix; }
 export function csvAxisAt(prefix, value) {
   let lo = 0, hi = prefix.length - 1;
@@ -15,10 +21,11 @@ export function csvAxisAt(prefix, value) {
 export function csvVisibleRange(prefix, offset, size, scale, buffer = 2) {
   return [Math.max(0, csvAxisAt(prefix, -offset / scale) - buffer), Math.min(prefix.length - 1, csvAxisAt(prefix, (size - offset) / scale) + buffer + 1)];
 }
-export function csvMetrics(rows, columns, widths = [], order = rows.map((_, r) => r)) {
-  const sizes = Array.from({length:columns}, (_, c) => widths[c] || 96);
+function estimateWidths(rows,columns) {
+  const cached = estimatedWidths.get(rows);
+  if (cached?.length === columns) return cached;
+  const sizes = Array(columns).fill(96);
   for (const row of rows.slice(0,80)) for (let c = 0; c < row.length; c++) {
-    if (widths[c]) continue;
     // Width estimation has a fixed sample budget, even for a single multiline cell.
     let widest = 0;
     for (const line of String(row[c]).slice(0, 512).split(/\r\n|\r|\n/).slice(0, 3)) {
@@ -27,6 +34,11 @@ export function csvMetrics(rows, columns, widths = [], order = rows.map((_, r) =
     }
     sizes[c] = Math.max(sizes[c], Math.min(320, 28 + widest));
   }
+  estimatedWidths.set(rows,sizes);
+  return sizes;
+}
+export function csvMetrics(rows, columns, widths = [], order = rows.map((_, r) => r)) {
+  const sizes = estimateWidths(rows,columns).map((width,column)=>widths[column]||width);
   const heights = order.map(r => {
     const row = rows[r]; let height = rowHeights.get(row);
     if (height === undefined) {
@@ -48,7 +60,7 @@ export class CsvGrid {
   constructor(root, { model, state = {}, readOnly = false, header = false, order, onView = () => {}, onPaint = () => {}, canPan = () => true, onPinch = () => {}, onOverview = () => {} }) {
     Object.assign(this, { root, model, state, readOnly, header, onView, onPaint, onOverview });
     this.order = order || model.rows.map((_, r) => r).filter(r => !header || r !== 0);
-    this.positions = new Map(this.order.map((r, i) => [r, i]));
+    this.positions = rowPositions(this.order);
     this.metrics = csvMetrics(model.rows, model.columns, state.widths, this.order);
     state.plane ||= { x: 0, y: 0, scale: 1 }; this.plane = state.plane;
     this.plane.scale = Math.max(.25, Math.min(3, this.plane.scale));
@@ -79,8 +91,9 @@ export class CsvGrid {
     this.initialize(); this.paint();
   }
   contentSize() { return { width: CSV_GUTTER + this.metrics.x.at(-1), height: CSV_HEADING + this.metrics.y.at(-1) }; }
-  update(model, order) {
-    this.model = model; this.order = order; this.positions = new Map(order.map((r, i) => [r, i]));
+  update(model, order, header = this.header) {
+    if (order !== this.order) this.positions = rowPositions(order);
+    this.model = model; this.order = order; this.header = header;
     this.metrics = csvMetrics(model.rows, model.columns, this.state.widths, order);
     this.root.setAttribute('aria-rowcount', model.rows.length); this.root.setAttribute('aria-colcount', model.columns);
     this.tiles = null; this.paint();
@@ -146,7 +159,7 @@ export class CsvGrid {
     if (this.readOnly) { this.space.style.width = size.width + 'px'; this.space.style.height = size.height + 'px'; }
     const [visibleR0, visibleR1] = csvVisibleRange(this.metrics.y, y + CSV_HEADING * scale, height, scale, 0),
       [visibleC0, visibleC1] = csvVisibleRange(this.metrics.x, x + CSV_GUTTER * scale, width, scale, 0);
-    const covered = this.tiles && visibleR0 >= this.tiles.r0 && visibleR1 <= this.tiles.r1 && visibleC0 >= this.tiles.c0 && visibleC1 <= this.tiles.c1;
+    const covered = this.tiles?.metrics === this.metrics && visibleR0 >= this.tiles.r0 && visibleR1 <= this.tiles.r1 && visibleC0 >= this.tiles.c0 && visibleC1 <= this.tiles.c1;
     // Transform cached tiles during zoom only while they still cover the viewport.
     // Panning and zooming beyond the buffer must replenish the virtual window immediately.
     if (this.gesturing && this.layoutScale && scale !== this.layoutScale && !overview && this.wasOverview === false && covered) {
@@ -154,10 +167,12 @@ export class CsvGrid {
       this.rowPin.hidden = true;
       this.onPaint(); return;
     }
+    const keepTiles = covered && this.layoutScale === scale;
     this.wasOverview = overview; this.layoutScale = scale;
     this.root.style.setProperty('--csv-zoom', scale); this.stage.style.transform = `translate(${x}px,${y}px)`;
     const [r0, r1] = csvVisibleRange(this.metrics.y, y + CSV_HEADING * scale, height, scale), [c0, c1] = csvVisibleRange(this.metrics.x, x + CSV_GUTTER * scale, width, scale);
-    if (overview) { this.tiles = null; this.stage.replaceChildren(); this.rowPin.hidden = true; this.drawOverview(this.overview, width, height); }
+    if (overview) { this.tiles = null; if (this.stage.hasChildNodes()) this.stage.replaceChildren(); this.rowPin.hidden = true; this.drawOverview(this.overview, width, height); }
+    else if (keepTiles) this.paintRowPin(this.tiles.r0, this.tiles.r1, scale);
     else {
       const fragment = document.createDocumentFragment();
       // Column names are a row of the table now; they pan and zoom with the cells.
@@ -187,7 +202,7 @@ export class CsvGrid {
         fragment.append(line);
       }
       this.stage.replaceChildren(fragment);
-      this.tiles = { r0, r1, c0, c1 };
+      this.tiles = { r0, r1, c0, c1, metrics:this.metrics };
       this.paintRowPin(r0, r1, scale);
     }
     this.paintMinimap(width, height, size); this.onPaint();
@@ -196,16 +211,24 @@ export class CsvGrid {
   paintRowPin(r0, r1, scale) {
     const show = this.plane.x < -1;
     this.rowPin.hidden = !show;
-    if (!show) { this.rowPin.replaceChildren(); return; }
+    if (!show) {
+      if (this.pinnedRows) this.rowPin.replaceChildren();
+      this.pinnedRows = null;
+      return;
+    }
+    this.rowPin.style.transform = `translateY(${this.plane.y}px)`;
+    const pin = this.pinnedRows;
+    if (pin?.metrics === this.metrics && pin.r0 === r0 && pin.r1 === r1 && pin.scale === scale) return;
     const fragment = document.createDocumentFragment();
     for (let index = r0; index < r1; index++) {
       const row = this.order[index]; if (row === undefined) continue;
       const heading = document.createElement('div'); heading.className = 'csv-row-heading csv-row-pin-heading'; heading.dataset.csvRow = row; heading.textContent = index + 1;
-      heading.style.cssText = `left:0;top:${this.plane.y + (CSV_HEADING + this.metrics.y[index]) * scale}px;width:${CSV_GUTTER * scale}px;height:${this.metrics.heights[index] * scale}px`;
+      heading.style.cssText = `left:0;top:${(CSV_HEADING + this.metrics.y[index]) * scale}px;width:${CSV_GUTTER * scale}px;height:${this.metrics.heights[index] * scale}px`;
       fragment.append(heading);
     }
     this.rowPin.style.width = CSV_GUTTER * scale + 'px';
     this.rowPin.replaceChildren(fragment);
+    this.pinnedRows = {r0,r1,scale,metrics:this.metrics};
   }
   drawOverview(canvas, width, height, mini = false) {
     const ratio = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); const ctx = canvas.getContext('2d'); if (!ctx) return;

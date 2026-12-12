@@ -4,13 +4,14 @@ import {formatPaneHtml,bindFormatPane} from './vela-format-view.mjs';
 const pages=new Map(),scrolls=new Map();
 import {effectiveVela} from './vela-v2.mjs';
 import {documentPath} from './workspace.mjs';
-import {t} from './i18n.mjs';
+import {t,say} from './i18n.mjs';
 import {mountIncrementalList} from './incremental-list.mjs';
 import {beginViewSession} from './view-session.mjs';
-export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,onManageStyles}){
+import {bindWorkbenchPage,readWorkbenchDraft,workbenchPageHtml} from './vela-workbench-view.mjs';
+import {withWorkbench,WORKBENCH_EXTENSION} from './workbench-config.mjs';
+export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,onManageStyles,config=parseVela(doc.text)}){
   const session=beginViewSession(root);
-  const config=parseVela(doc.text),
-    global=config.kind==='global',
+  const global=config.kind==='global',
     folder=global?'':configFolder(documentPath(doc)),
     effective=effectiveVela(global?config:globalConfig(workspace)?.config,global?null:config);
   const available=[...workspace.documents,...(workspace.entries||[]).filter(entry=>!entry.directory&&/\.pdf$/i.test(entry.path)).map(entry=>({name:entry.path.split('/').at(-1),path:entry.path}))].filter(file=>readable(file)&&(!folder||documentPath(file).startsWith(folder+'/'))).map(file=>documentPath(file).slice(folder?folder.length+1:0));
@@ -32,6 +33,7 @@ export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,on
       <nav class="vela-pages" role="tablist" aria-label="${t('配置页面')}">
         <button type="button" role="tab" data-vela-page="config">${t(global?'默认配置':'作品配置')}</button>
         <button type="button" role="tab" data-vela-page="format">${t('TXT 格式')}</button>
+        <button type="button" role="tab" data-vela-page="workbench">${say('工作台','Workbench')}</button>
       </nav>
       <div class="vela-page" data-page="config">
         <nav class="vela-sections">${['作品信息','编辑','章节','阅读排版','阅读清单','高级'].filter(name=>!global||!['作品信息','章节'].includes(name)).map(name=>`<button type="button" data-vela-section="${name}">${t(name)}</button>`).join('')}</nav>
@@ -119,6 +121,7 @@ export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,on
       <label>Changelog<input name="changelog" value="${esc(config.publishing?.changelog||'')}"></label>`}</section></div>
       </div>
       <div class="vela-page" data-page="format" hidden>${formatPaneHtml({config,global,folder,inherited:globalConfig(workspace)?.config,workspace,escape:esc})}</div>
+      ${workbenchPageHtml(config,esc)}
       <footer class="vela-config-actions">
         <p id="vela-error" class="error" role="alert"></p>
 </footer>
@@ -145,10 +148,19 @@ export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,on
       +(availableSet.has(path)?'':'<small>'+t('文件不存在')+'</small>')
       +'</label>'
     });
+  let workbenchBound=false;
   const showPage=name=>{
     pages.set(doc.id,name);
     root.querySelectorAll('[data-vela-page]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.velaPage===name)));
     root.querySelectorAll('[data-page]').forEach(page=>page.hidden=page.dataset.page!==name);
+    if(name==='workbench'&&!workbenchBound){
+      workbenchBound=true;
+      const paths=global?[]:[...new Set([...workspace.documents,...(workspace.entries||[]).filter(entry=>!entry.directory)]
+        .map(documentPath)
+        .filter(path=>path&&path!==documentPath(doc)&&(!folder||path.startsWith(folder+'/')))
+        .map(path=>path.slice(folder?folder.length+1:0)))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
+      bindWorkbenchPage(root,config,paths);
+    }
   };
   root.querySelectorAll('[data-vela-page]').forEach(button=>button.onclick=()=>showPage(button.dataset.velaPage));
   showPage(pages.get(doc.id)||'config');
@@ -165,7 +177,7 @@ export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,on
         await onSave(velaText(next),{records:true});
       }
     });
-  for(const panel of [root.querySelector('.vela-config-grid'),root.querySelector('[data-page="format"]')]){
+  for(const panel of [root.querySelector('.vela-config-grid'),root.querySelector('[data-page="format"]'),root.querySelector('[data-page="workbench"]')]){
     const key=doc.id+':'+(panel.dataset.page||'config');
     panel.addEventListener('scroll',()=>scrolls.set(key,panel.scrollTop),{signal:session.signal,passive:true});
     queueMicrotask(()=>{if(session.alive())panel.scrollTop=scrolls.get(key)||0;});
@@ -273,7 +285,9 @@ export function renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,on
     const button=form.querySelector('[data-vela-save]');
     button.disabled=true;
     try{
-      const data=new FormData(form),next=structuredClone(config);
+      const data=new FormData(form),workbench=readWorkbenchDraft(data.get('workbench'));
+      let next=structuredClone(config);
+      if(workbench!==undefined||Object.hasOwn(config.extensions||{},WORKBENCH_EXTENSION))next=withWorkbench(next,workbench);
       const set=(obj,key,name,numeric=true)=>{
         const value=data.get(name);
         if(value==='')delete obj[key];else obj[key]=numeric?Number(value):value;

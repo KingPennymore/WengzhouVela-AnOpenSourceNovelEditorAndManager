@@ -36,7 +36,7 @@ export const csvGridEditing = {
     const first = this.grid.positions.get(active.row) ?? 0, last = this.grid.positions.get(anchor.row) ?? 0;
     return { r0: Math.min(first, last), r1: Math.max(first, last), c0: Math.min(active.column, anchor.column), c1: Math.max(active.column, anchor.column) };
   },
-  contains(row, col) { const s = this.selected(), index = this.grid.positions.get(row); return index !== undefined && index >= s.r0 && index <= s.r1 && col >= s.c0 && col <= s.c1; },
+  contains(row, col, s = this.selected()) { const index = this.grid.positions.get(row); return index !== undefined && index >= s.r0 && index <= s.r1 && col >= s.c0 && col <= s.c1; },
   select(row, column, extend = false, reveal = false, { focus = true } = {}) {
     if (this.editing) return this.attempt(() => this.commit({ row, column, extend, reveal, focus }));
     if (!this.grid) return;
@@ -48,18 +48,25 @@ export const csvGridEditing = {
   },
   showSelection() {
     if (!this.grid) return;
-    const selection = this.selected(), active = this.active, root = this.ports.root;
-    for (const cell of root.querySelectorAll('[data-cell-row]')) {
-      const row = Number(cell.dataset.cellRow), column = Number(cell.dataset.cellColumn), selected = !!active && this.contains(row, column);
-      cell.classList.toggle('csv-selected', selected); cell.classList.toggle('csv-active-cell', !!active && row === active.row && column === active.column); cell.setAttribute('aria-selected', String(selected));
-      const query = this.query?.toLocaleLowerCase(); cell.classList.toggle('csv-search-hit', !!query && this.model.rows[row]?.[column]?.toLocaleLowerCase().includes(query));
-    }
-    const cellId = active ? `csv-cell-${active.row}-${active.column}` : null;
-    if (cellId && root.querySelector('#' + cellId)) root.querySelector('[role=grid]').setAttribute('aria-activedescendant', cellId); else root.querySelector('[role=grid]').removeAttribute('aria-activedescendant');
-    for (const heading of root.querySelectorAll('[data-csv-row],[data-csv-column]')) heading.classList.toggle('csv-active-axis', !!active && (heading.dataset.csvRow !== undefined ? this.contains(Number(heading.dataset.csvRow), active.column) : this.contains(active.row, Number(heading.dataset.csvColumn))));
-    for (const id of ['delete-row', 'delete-column']) { const button = this.control(id); if (button) button.disabled = this.pending || !active || this.ports.readOnly(); }
-    const count = active ? (selection.r1 - selection.r0 + 1) * (selection.c1 - selection.c0 + 1) : 0;
+    const selection = this.selected(), active = this.active, root = this.ports.root, hits = this.csvFindResults()?.cells;
     const key = active ? `${selection.r0}:${selection.r1}:${selection.c0}:${selection.c1}` : '';
+    const activeKey = active ? `${active.row}:${active.column}:${key}` : '', paint = this.selectionPaint;
+    if (!paint || paint.tiles !== this.grid.tiles || paint.pinnedRows !== this.grid.pinnedRows || paint.hits !== hits || paint.activeKey !== activeKey) {
+      for (const cell of root.querySelectorAll('[data-cell-row]')) {
+        const row = Number(cell.dataset.cellRow), column = Number(cell.dataset.cellColumn), selected = !!active && this.contains(row, column, selection);
+        cell.classList.toggle('csv-selected', selected); cell.classList.toggle('csv-active-cell', !!active && row === active.row && column === active.column); cell.setAttribute('aria-selected', String(selected));
+        cell.classList.toggle('csv-search-hit', !!hits?.has(row * this.model.columns + column));
+      }
+      const cellId = active ? `csv-cell-${active.row}-${active.column}` : null;
+      if (cellId && root.querySelector('#' + cellId)) root.querySelector('[role=grid]').setAttribute('aria-activedescendant', cellId); else root.querySelector('[role=grid]').removeAttribute('aria-activedescendant');
+      for (const heading of root.querySelectorAll('[data-csv-row],[data-csv-column]')) heading.classList.toggle('csv-active-axis', !!active && (heading.dataset.csvRow !== undefined ? this.contains(Number(heading.dataset.csvRow), active.column, selection) : this.contains(active.row, Number(heading.dataset.csvColumn), selection)));
+      this.selectionPaint = {tiles:this.grid.tiles,pinnedRows:this.grid.pinnedRows,hits,activeKey};
+    }
+    for (const id of ['delete-row', 'delete-column']) {
+      const button = this.control(id), disabled = this.pending || !active || this.ports.readOnly();
+      if (button && button.disabled !== disabled) button.disabled = disabled;
+    }
+    const count = active ? (selection.r1 - selection.r0 + 1) * (selection.c1 - selection.c0 + 1) : 0;
     if (this.selectionStats?.model !== this.model || this.selectionStats?.order !== this.grid.order || this.selectionStats.key !== key) {
       let sum = 0, numbers = 0;
       if (active) for (let i = selection.r0; i <= selection.r1; i++) for (let c = selection.c0; c <= selection.c1; c++) { const v = this.model.rows[this.grid.order[i]]?.[c]?.trim(); if (v && Number.isFinite(Number(v))) { sum += Number(v); numbers++; } }
@@ -67,18 +74,35 @@ export const csvGridEditing = {
     }
     const { sum, numbers } = this.selectionStats;
     const reference = active ? csvColumnName(active.column) + ((this.grid.positions.get(active.row) ?? 0) + 1) : t('选择单元格');
-    root.querySelector('#csv-cell-reference').textContent = reference;
-    root.querySelector('.csv-context').textContent = `${reference} · ${this.model.rows.length} × ${this.model.columns}`;
-    root.querySelector('#csv-selection-summary').textContent = `${t('选中')} ${count} · ${this.model.rows.length} ${t('行')} × ${this.model.columns} ${t('列')}` + (numbers ? ` · ${t('合计')} ${sum.toLocaleString()} · ${t('平均')} ${(sum / numbers).toLocaleString()}` : '');
-    const zoom = this.control('zoom'); if (zoom) zoom.textContent = Math.round(this.grid.plane.scale * 100) + '%';
+    const summary = `${t('选中')} ${count} · ${this.model.rows.length} ${t('行')} × ${this.model.columns} ${t('列')}` + (numbers ? ` · ${t('合计')} ${sum.toLocaleString()} · ${t('平均')} ${(sum / numbers).toLocaleString()}` : '');
+    for (const [element,value] of [
+      [root.querySelector('#csv-cell-reference'),reference],
+      [root.querySelector('.csv-context'),`${reference} · ${this.model.rows.length} × ${this.model.columns}`],
+      [root.querySelector('#csv-selection-summary'),summary],
+      [this.control('zoom'),Math.round(this.grid.plane.scale * 100) + '%'],
+    ]) if (element && element.textContent !== value) element.textContent = value;
     this.paintHandles(); this.positionEditor();
   },
   paintHandles() {
-    const layer = this.grid.selectionLayer; layer.replaceChildren(); if (!this.active || this.grid.plane.scale < .5) return;
+    const layer = this.grid.selectionLayer;
+    if (!this.active || this.grid.plane.scale < .5) {
+      if (layer.hasChildNodes()) layer.replaceChildren();
+      return;
+    }
     const s = this.selected();
     for (const [corner, row, column] of [['start', this.grid.order[s.r0], s.c0], ['end', this.grid.order[s.r1], s.c1]]) {
-      const box = this.grid.rect(row, column); if (!box) continue; const handle = document.createElement('span'); handle.className = 'csv-selection-handle'; handle.dataset.selectionHandle = corner; handle.setAttribute('aria-label', t('扩大选区'));
-      handle.style.left = (box.x + (corner === 'end' ? box.width : 0)) + 'px'; handle.style.top = (box.y + (corner === 'end' ? box.height : 0)) + 'px'; layer.append(handle);
+      const box = this.grid.rect(row, column);
+      let handle = layer.querySelector(`[data-selection-handle="${corner}"]`);
+      if (!box) { handle?.remove(); continue; }
+      if (!handle) {
+        handle = document.createElement('span');
+        handle.className = 'csv-selection-handle';
+        handle.dataset.selectionHandle = corner;
+        handle.setAttribute('aria-label', t('扩大选区'));
+        layer.append(handle);
+      }
+      handle.style.left = (box.x + (corner === 'end' ? box.width : 0)) + 'px';
+      handle.style.top = (box.y + (corner === 'end' ? box.height : 0)) + 'px';
     }
   },
   pointerDown(e) {
@@ -176,7 +200,7 @@ export const csvGridEditing = {
   },
   navigationTarget(key, shift) {
     const order = this.grid.order; if (!order.length) return;
-    let index = Math.max(0, order.indexOf(this.active?.row)), c = this.active?.column || 0;
+    let index = this.grid.positions.get(this.active?.row) ?? 0, c = this.active?.column || 0;
     if (key === 'Tab') { const flat = Math.max(0, Math.min(order.length * this.model.columns - 1, index * this.model.columns + c + (shift ? -1 : 1))); index = Math.floor(flat / this.model.columns); c = flat % this.model.columns; }
     else if (key === 'Enter') index += shift ? -1 : 1;
     else if (key === 'ArrowUp' || key === 'ArrowDown') index += key === 'ArrowUp' ? -1 : 1;
@@ -228,12 +252,38 @@ export const csvGridEditing = {
     else { this.sortOrder = order; this.refreshGrid(); }
   },
   openFind() { const bar = this.ports.root.querySelector('.csv-find'); bar.hidden = false; bar.querySelector('input').focus(); },
-  search(next = false) {
-    const root = this.ports.root, query = root.querySelector('#csv-search').value.toLocaleLowerCase(); this.query = query;
-    if (!next) { this.hits = []; if (query) for (const [row, values] of this.model.rows.entries()) for (const [column, value] of values.entries()) if (value.toLocaleLowerCase().includes(query)) this.hits.push({ row, column }); this.hitIndex = -1; }
-    const filter = root.querySelector('#csv-filter').checked;
-    if (!next && filter) this.refreshGrid();
-    if (this.hits?.length) { this.hitIndex = (this.hitIndex + 1) % this.hits.length; const hit = this.hits[this.hitIndex]; if (this.grid.order.includes(hit.row)) this.select(hit.row, hit.column, false, true, { focus: false }); }
-    root.querySelector('#csv-find-count').textContent = String(this.hits?.length || 0); this.showSelection();
+  csvFindResults() {
+    const query = this.query, model = this.model;
+    if (!query || !model) return null;
+    if (this.findResults?.query === query && this.findResults.model === model) return this.findResults;
+    // Cell keys retain source order for Find Next and give both painting and filtering constant-time access.
+    const cells = new Set(), rows = new Set();
+    for (const [row,values] of model.rows.entries()) {
+      for (const [column,value] of values.entries()) {
+        if (!value.toLocaleLowerCase().includes(query)) continue;
+        cells.add(row * model.columns + column);
+        rows.add(row);
+      }
+    }
+    return this.findResults = {query,model,cells,rows};
+  },
+  search(next = false, filterChanged = false) {
+    const root = this.ports.root;
+    this.query = root.querySelector('#csv-search').value.toLocaleLowerCase();
+    if (!this.query) this.findResults = this.findCursor = null;
+    const result = this.csvFindResults();
+    if (!next && (filterChanged || root.querySelector('#csv-filter').checked)) this.refreshGrid();
+    if (result?.cells.size) {
+      if (!next || this.findCursor?.result !== result) this.findCursor = {result,iterator:result.cells.values()};
+      let hit = this.findCursor.iterator.next();
+      if (hit.done) {
+        this.findCursor.iterator = result.cells.values();
+        hit = this.findCursor.iterator.next();
+      }
+      const row = Math.floor(hit.value / this.model.columns), column = hit.value % this.model.columns;
+      if (this.grid.positions.has(row)) this.select(row,column,false,true,{focus:false});
+    }
+    root.querySelector('#csv-find-count').textContent = String(result?.cells.size || 0);
+    this.showSelection();
   },
 };

@@ -704,6 +704,27 @@ export function inlineSegments(text,from,to,marks){
   items.push(...inlineRuns(text,at,to,marks));
   return items;
 }
+/** Preserve the normal inline renderer while narrowing each block to overlapping spans. */
+export function indexInlineSegments(marks){
+  const sorted=marks.filter(entry=>entry.group==='marks').sort((a,b)=>a.from-b.from);
+  const maxima=[];
+  let end=-Infinity;
+  for(const item of sorted)maxima.push(end=Math.max(end,item.to));
+  const lowerBound=(matches)=>{
+    let low=0,high=sorted.length;
+    while(low<high){
+      const mid=Math.floor((low+high)/2);
+      if(matches(mid))low=mid+1;
+      else high=mid;
+    }
+    return low;
+  };
+  return (text,from,to)=>{
+    const start=lowerBound(index=>maxima[index]<=from);
+    const stop=lowerBound(index=>sorted[index].from<to);
+    return inlineSegments(text,from,to,sorted.slice(start,stop));
+  };
+}
 /** Line start → alignment value for paragraph alignment entries. */
 export const alignedLines=entries=>
   new Map(

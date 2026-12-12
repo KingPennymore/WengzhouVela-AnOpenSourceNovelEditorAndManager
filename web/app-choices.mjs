@@ -1,15 +1,17 @@
 import {scrollParent,TAP_SLOP} from './tap-guard.mjs';
 import {t} from './i18n.mjs';
+import {overlayViewport,clampOverlay} from './overlay-layout.mjs';
 export function bindAppChoices(){
   const bound=new WeakSet();
   let current=null;
-  const close=()=>{
+  const close=({restore=false}={})=>{
     if(!current)return false;
     const {menu,control}=current;
     current=null;
     menu.remove();
     control.setAttribute('aria-expanded','false');
     control.removeAttribute('aria-controls');
+    if(restore&&control.isConnected)control.focus({preventScroll:true});
     return true;
   },
     pick=(control,value)=>{
@@ -22,18 +24,18 @@ export function bindAppChoices(){
   function position(){
     if(!current)return;
     const {control,menu}=current;
-    const viewportHeight=Math.min(innerHeight,window.visualViewport?.height||innerHeight,parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-height'))||innerHeight),
-      rect=current.control.getBoundingClientRect(),
-      width=Math.min(Math.max(rect.width,240),innerWidth-24),
-      below=viewportHeight-rect.bottom-18,
-      above=Math.min(rect.top,viewportHeight-12)-18,
+    const viewport=overlayViewport(document),
+      rect=control.getBoundingClientRect(),
+      width=Math.max(0,Math.min(Math.max(rect.width,240),viewport.right-viewport.left)),
+      below=viewport.bottom-rect.bottom-6,
+      above=Math.min(rect.top,viewport.bottom)-viewport.top-6,
       down=below>=Math.min(240,above),
-      height=Math.max(60,Math.min(360,viewportHeight-24,down?below:above));
-    current.menu.style.width=width+'px';
-    current.menu.style.maxHeight=height+'px';
-    current.menu.style.left=Math.max(12,Math.min(rect.left,innerWidth-width-12))+'px';
+      height=Math.max(0,Math.min(360,viewport.bottom-viewport.top,Math.max(60,down?below:above)));
+    menu.style.width=width+'px';
+    menu.style.maxHeight=height+'px';
+    menu.style.left=clampOverlay(rect.left,viewport.left,viewport.right-width)+'px';
     const actualHeight=menu.getBoundingClientRect().height;
-    menu.style.top=Math.max(12,Math.min(down?rect.bottom+6:rect.top-actualHeight-6,viewportHeight-actualHeight-12))+'px';
+    menu.style.top=clampOverlay(down?rect.bottom+6:rect.top-actualHeight-6,viewport.top,viewport.bottom-actualHeight)+'px';
   }
   function bind(control){
     if(bound.has(control))return;
@@ -163,13 +165,6 @@ export function bindAppChoices(){
     }
     position();
     menu.onkeydown=e=>{
-      if(e.key==='Escape'){
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-        control.focus({preventScroll:true});
-        return;
-      }
       const buttons=[...list.querySelectorAll('button:not([disabled])')];
       if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)&&buttons.length){
         e.preventDefault();
@@ -224,14 +219,16 @@ export function bindAppChoices(){
   document.addEventListener(
     'keydown',
     e=>{
+      if(e.isComposing)return;
+      if(e.key==='Escape'&&current&&(current.control===e.target||current.menu.contains(e.target))){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close({restore:true});
+        return;
+      }
       const c=target(e);
       if(!c||c.disabled)return;
-      if(e.key==='Escape'){
-        if(current?.control===c){
-          e.preventDefault();
-          close();
-        }
-      }else if(['Enter',' ','F4'].includes(e.key)){
+      if(['Enter',' ','F4'].includes(e.key)){
         e.preventDefault();
         toggle(c);
       }else if(['ArrowDown','ArrowUp'].includes(e.key)){
@@ -245,6 +242,7 @@ export function bindAppChoices(){
     requestAnimationFrame(position);
   };
   window.addEventListener('resize',reposition);
+  window.addEventListener('wenzhouViewport',reposition);
   window.visualViewport?.addEventListener('resize',reposition);
   document.addEventListener('scroll',e=>{
     if(current&&!current.menu.contains(e.target))position();

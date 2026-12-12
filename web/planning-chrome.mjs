@@ -8,11 +8,17 @@ export function mountPlanningChrome(root){
     menu=bar.querySelector('.planning-menu'),
     list=menu.firstElementChild,
     bottom=root.querySelector('.planning-bottom-actions'),
+    bottomHome=bottom?.parentElement,
     buttons=[...primary.children],
-    anchor=document.querySelector('#quick-git'),
+    anchor=root.ownerDocument.getElementById('quick-git'),
+    pane=root.closest('.writing-window-pane'),
+    stage=pane?.closest('.writing-window-stage'),
+    paneTabs=stage?.parentElement.querySelector(':scope > [data-writing-window-tabs]'),
     slots=[...root.querySelectorAll('[data-planning-slot="planning-bottom"]')];
   let disposed=false,frame=0;
   const map=bar.classList.contains('map-toolbar');
+  const csv=bar.classList.contains('csv-toolbar');
+  const mirror=pane?.classList.contains('writing-window-inactive');
   bar.classList.toggle('outline-toolbar',!map);
   primary.setAttribute('role','group');
   primary.setAttribute('aria-label',t(map?'地图工具':'视图切换'));
@@ -41,12 +47,32 @@ export function mountPlanningChrome(root){
     const box=group(t('扩展功能'));
     box.append(node);
   }
-  if(anchor&&bottom){
-    for(const old of anchor.parentElement.querySelectorAll('.planning-quick-actions'))if(old!==bottom)old.remove();
-    anchor.before(bottom);
-    bottom.classList.add('planning-quick-actions');
-    root.planningBottomActions=bottom;
+  const placeBottom=()=>{
+    if(!bottom||disposed)return;
+    const grouped=pane?.dataset.floating==='true'||(paneTabs&&!paneTabs.hidden)||
+      !!stage?.querySelector(':scope > .writing-window-pane:not(.writing-window-active)');
+    // A mounted mirror must never replace the current document's shell shortcuts.
+    const local=!anchor?.isConnected||mirror||(!csv&&grouped);
+    root.classList.toggle('planning-local-toolbars',local);
+    bottom.classList.toggle('planning-local-actions',local);
+    bottom.classList.toggle('planning-quick-actions',!local);
+    if(local){
+      if(bottom.parentElement!==bottomHome)bottomHome.append(bottom);
+    }else if(bottom.parentElement!==anchor.parentElement){
+      anchor.before(bottom);
+    }
+    root.planningBottomActions=local?null:bottom;
+  };
+  if(bottom){
+    bottom.setAttribute('role','group');
+    bottom.setAttribute('aria-label',t('快捷操作'));
     for(const slot of slots)bottom.append(slot);
+  }
+  const paneObserver=new MutationObserver(()=>{placeBottom();schedule();});
+  if(stage&&!mirror&&!csv){
+    paneObserver.observe(stage,{childList:true});
+    paneObserver.observe(pane,{attributes:true,attributeFilter:['data-floating']});
+    if(paneTabs)paneObserver.observe(paneTabs,{attributes:true,attributeFilter:['hidden']});
   }
   const close=()=>{
     menu.hidden=true;
@@ -55,6 +81,8 @@ export function mountPlanningChrome(root){
   const resize=()=>{
     frame=0;
     if(disposed)return;
+    if(map)bar.classList.toggle('planning-toolbar-compact',
+      root.classList.contains('planning-local-toolbars')&&bar.clientWidth<620);
     for(const b of buttons)primary.append(b);
     if(map)more.style.flexBasis='44px';
     for(let i=buttons.length-1;i>=0&&primary.scrollWidth>primary.clientWidth+1;i--)overflow.insertBefore(buttons[i],overflow.children[1]||null);
@@ -88,14 +116,17 @@ export function mountPlanningChrome(root){
   document.addEventListener('pointerdown',outside);
   menu.addEventListener('keydown',keys);
   more.title=t('更多操作');
+  placeBottom();
   resize();
   root.planningChromeDispose=()=>{
     disposed=true;
     observer.disconnect();
+    paneObserver.disconnect();
     cancelAnimationFrame(frame);
     document.removeEventListener('pointerdown',outside);
     menu.removeEventListener('keydown',keys);
     bottom?.remove();
+    root.classList.remove('planning-local-toolbars');
     root.planningBottomActions=null;
     root.planningRefreshTools=null;
     root.planningChromeDispose=null;

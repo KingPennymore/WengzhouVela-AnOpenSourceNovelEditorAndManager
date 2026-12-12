@@ -1,5 +1,44 @@
 # .vela 第三版配置
 
+## 应用内工作台
+
+写作文件栏的加号新建文件选择窗。已有一窗时，依次添加右侧、右下和左下。四窗后再添加会创建另一个窗口组。选择器默认显示当前作品的非配置文件，可在顶部切换作品。能在写作页打开的文件可直接选择，组件源文件沿用相应组件的导入规则，PDF 从阅读页打开。普通窗口使用相同的文档界面，点选正文或工具栏会将编辑焦点移到对应窗口。写作区域过窄时，窗口组用窗格标签显示。
+
+窗口标题栏支持拖动、右键和触屏长按。桌面菜单贴近窗格标题或组标签，手机窄屏使用可滚动的底部面板。可以交换位置、拖动分隔线或用菜单调整比例。悬浮窗留在写作区内，拖动时会预览停靠位置，也可用窗口组菜单的「窗口列表」找回被盖住的悬浮窗。窗格暂时放不下时，标签模式保留原布局和编辑位置，空间充足时恢复平铺。
+
+右键或长按窗口组标签可以保存、改名或设置开屏预设。作品 `.vela` 的「工作台」页可编辑参考页组、预设、启动方式和蛇行手势。高级 JSON 编辑和源码共用校验。旧配置可以省略以下扩展。
+
+| `extensions["vela.workbench"]` 字段 | 含义 |
+| --- | --- |
+| `version` | 工作台扩展版本，当前为 `1` |
+| `pageGroups` | 按组名索引的页面数组，每页有稳定 `id` 和相对 `path`。跨作品引用可用 `workspaceRoot: true` 将路径解析到当前应用工作区根目录 |
+| `quickSlots` | `leading` 指向上方或左侧参考组，`trailing` 指向下方或右侧参考组 |
+| `presets` | 按预设 ID 索引。每项包含 `name`、`layout`、`focus`、`ratio` 与 `panes` 或 `tree` |
+| `startup` | `preset` 指定进入作品时的预设。`restoreSessionFirst` 默认为 `true`，优先恢复本机会话 |
+| `bindings` | 按键组合映射到 `workbench.openPreset`、`workbench.quickLeading` 或 `workbench.quickTrailing`，打开预设还需给定 `preset` ID |
+| `gestures` | `enabled` 控制触屏感应带，`sensitivity` 取 0～1，默认 0.5 |
+| `temporary` | 临时工作台的参考页组 ID |
+
+`layout` 支持 `master`、`dwindle`、`grid`、`tabs` 和 `floating`。一组最多四窗，旧版五窗和六窗预设打开时分成多个组。窗格可以直接指定 `pages` 或引用 `group`，可用 `selected` 指定默认文件，也可通过 `floating` 和归一化的 `position` 指定浮动位置。空页面数组恢复为文件选择窗。自定义树的 `split` 节点使用 `axis`、`ratio`、`first` 和 `second`，叶节点使用 `page` 或 `tabs`。各级方向与比例随预设保存。默认路径相对作品目录，文件改名或移动时随作品引用一并更新。
+
+作品预设可以手动打开。自动启动和作品快捷键由窗口组菜单中的本机设置控制。全局 `.global.vela` 可以设置个人手势偏好与参考组快捷键。内置快捷键优先，手势灵敏度可由作品覆盖。导入的作品按目录独立记录自动启用状态。
+
+| 操作 | 默认快捷键 |
+| --- | --- |
+| 新增窗口 | Ctrl+Alt+W |
+| 打开当前窗口菜单 | Ctrl+Alt+X |
+| 保存当前窗口组预设 | Ctrl+Alt+S |
+| 循环切换活动窗口 | Ctrl+Alt+F |
+| 切换布局 | Ctrl+Alt+Y |
+| 移动活动窗 | Alt+Shift+← / → |
+| 最大化 / 恢复 | Ctrl+Alt+M |
+| 切换活动窗浮动 | Ctrl+Alt+E |
+| TXT 段落居中 | Ctrl+Alt+0 |
+| 打开 / 收起临时工作台 | Ctrl+Alt+O |
+| 打开 / 收起当前朝向对应的半屏参考页组 | Ctrl+Alt+方向键 |
+
+移动端启用手势后，从应用内的短感应条起手。竖屏的上至下和下至上蛇行分别打开上、下方参考组。横屏的左至右和右至左分别打开左、右方参考组。重复动作收起参考组，组内用页签切换。
+
 0.8.0 分开保存个人默认值与作品配置。第三版新增作品配置中的 `richText`：TXT 格式工具开关、命名样式和每个 TXT 的格式记录（0.9.8 起；0.9.7 的 `正文.txt.vela` 旁注仍可读取，保存时并入 `.vela`），设计见 [VELA-V3-DESIGN.md](VELA-V3-DESIGN.md)。解析器同时接受 `version: 2` 和 `3`。0.9.9.9 起，新建配置统一使用第三版；加载、导入或同步中检测到有效的第一、二版文件时，自动升级到第三版，并在普通本地历史中保留转换前的原文。损坏、不支持或未来版本的文件保持原样，不会用默认值覆盖。所有路径使用 `/`、相对于配置所在文件夹，不允许绝对路径或越界路径。
 
 | 文件 | 职责 |
@@ -90,7 +129,7 @@
 地图参考网格可设 `formats.map.showHexGrid: true`，默认 false，按全局、作品和单文件配置继承；地图本身可用 `grid.visible` 覆盖。两处均只接受布尔值。网格仅辅助显示，不影响边界算法或绘制点。
 
 
-## 作品编辑与 AI 偏好（兼容 version 2 / 3）
+## 作品编辑偏好（兼容 version 2 / 3）
 
 这些可选字段沿用第三版结构。第一版的作品名称、字号、标题模板和阅读路径会映射到对应字段；第二版保持稳定作品 ID、显式空清单和未知扩展字段，只升级版本。`kind: document` 的旧 TXT 旁注继续采用既有的格式合并流程。
 优先级为内置 / 本机偏好 → `.global.vela` → 作品 `.vela` → `files[相对路径]`。
@@ -112,12 +151,7 @@
     "glossaryPanel": false,
     "snippets": [{"label": "省略号", "text": "……"}]
   },
-  "chapters": {"countMode": "letters", "includeHeading": false},
-  "ai": {
-    "suggestions": false,
-    "models": {"extract": "deepseek-chat", "suggest": "deepseek-chat"},
-    "targets": {"glossary": "辅助/术语.gly", "outline": "辅助/情节.pcs", "places": "辅助/地图.vlmp"}
-  }
+  "chapters": {"countMode": "letters", "includeHeading": false}
 }
 ```
 
@@ -127,9 +161,5 @@
 - `autoNouns` / `highlightTerms` / `glossaryPanel`：分别控制名词候选、术语高亮和同屏术语；`editor.completion` 仍是补全总开关。
 - `snippets`：最多 256 个 `{label,text}`，label 为非空字符串（最多 80 字符），text 最多 8192 字符。继承时数组整体替换；与本机片段合并时，作品的同名片段优先。
 - `chapters.countMode`：`nonspace`（非空白字符）或 `letters`（文字与数字）；`includeHeading` 为布尔值。未填写时沿用本机统计规则。
-- `ai.models`：覆盖本机的整理 / 续写模型选择；仍使用本机已配置服务及密钥，发送前确认显示实际模型。
-- `ai.targets`：相对于作品 `.vela` 文件夹的项目路径；glossary 允许 `.gly/.glossary`，outline 允许 `.pcs/.process`，places 允许 `.vlmp/.velamap`。路径须可跨平台使用，不允许绝对路径、越界或保留名称。移动 / 重命名时随关联路径更新；实际写入仍须预览确认。
-- `ai.suggestions: false` 禁用作品续写。`true` 只表示作品允许，仍须用户在本机启用 AI、同意发送，并主动打开当前作品续写。菜单操作同步保存作品偏好与本机授权状态。
 
-`ai` 仅接受 `suggestions`、`models`、`targets`；密钥、接口地址、服务开关、发送同意、每日用量等设备数据不得放入此对象。
 新增字段同时适用于全局、作品、单文件和新作品默认配置。设置中的行号、补全细分开关及字数规则会写入当前生效配置层；直接编辑 `.vela` 时须保持 JSON 有效。

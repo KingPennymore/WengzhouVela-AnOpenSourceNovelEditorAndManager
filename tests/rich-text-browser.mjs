@@ -43,7 +43,7 @@ try{
     assert.deepEqual(await rendered(page,'.vela-format-strong'),['林舟冷笑']);assert.equal(await page.locator('#format-strong').getAttribute('aria-pressed'),'true');
     await selectText(page,'不好');await page.keyboard.press('Control+Shift+E');
     assert.deepEqual(await rendered(page,'.vela-format-emphasis'),['不好']);
-    await selectText(page,'——完——');await page.keyboard.press('Control+Alt+E');
+    await selectText(page,'——完——');await page.keyboard.press('Control+Alt+0');
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.cm-line.vela-format-center')].map(node=>node.textContent)),['——完——']);
     assert.equal(await page.locator('#format-center').getAttribute('aria-pressed'),'true');
   });

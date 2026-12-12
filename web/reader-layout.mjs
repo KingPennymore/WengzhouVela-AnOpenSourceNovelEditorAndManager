@@ -1,6 +1,6 @@
 export {fitReadingLayout,swipeDirection,readingGeometry,spreadStart,readingPageInfo} from './reading-geometry.mjs';
 import {tablesByLine,mountCsvTable} from './csv-embed.mjs';
-import {inlineSegments,alignedLines,styledLines,imagesByLine} from './rich-text.mjs';
+import {indexInlineSegments,alignedLines,styledLines,imagesByLine} from './rich-text.mjs';
 import {styleCss} from './rich-text-styles.mjs';
 export const displayChapterTitle=value=>String(value||'').replace(/[\p{P}\p{Z}\s]+$/gu,'');
 export function lineOffsets(text){const offsets=[0];for(let i=0;i<text.length;i++)if(text.charCodeAt(i)===10)offsets.push(i+1);return offsets;}
@@ -14,15 +14,18 @@ export function chapterOffset(text,row,offsets){return (offsets||lineOffsets(tex
  */
 export function renderPlainChapters(root,text,sections,{formats=[],base=0,styles={},loadImage=null,loadTable=null}={}){
   root.replaceChildren();let cursor=0;const offsets=lineOffsets(text),fragment=document.createDocumentFragment();
-  const local=formats.length?formats.filter(entry=>entry.to>=base&&entry.from<=base+text.length).map(entry=>({...entry,from:entry.from-base,to:entry.to-base})):[],aligned=alignedLines(local),styled=styledLines(local),images=imagesByLine(text,local.filter(entry=>entry.from>=0&&entry.from<=text.length));
+  const local=formats.length?formats.filter(entry=>entry.to>=base&&entry.from<=base+text.length).map(entry=>({...entry,from:entry.from-base,to:entry.to-base})):[],aligned=alignedLines(local),styled=styledLines(local);
+  const inserts=local.filter(entry=>entry.group==='inserts'&&entry.from>=0&&entry.from<=text.length);
+  const images=imagesByLine(text,inserts),segments=indexInlineSegments(local);
   const run=(parent,item)=>{if(!item.types.length){parent.append(document.createTextNode(item.text));return;}const span=document.createElement('span');span.className=item.types.map(type=>type.startsWith('style:')?'reader-style':'reader-format-'+type).join(' ');const style=item.types.find(type=>type.startsWith('style:'))?.slice(6);if(style&&styles[style]){span.dataset.style=style;span.style.cssText=styleCss(styles[style],{inline:true});}span.textContent=item.text;parent.append(span);};
-  const inline=(parent,from,to)=>{for(const item of inlineSegments(text,from,to,local)){if(item.ruby===undefined){run(parent,item);continue;}const ruby=document.createElement('span');ruby.className='reader-format-ruby';ruby.dataset.ruby=item.ruby;for(const part of item.runs)run(ruby,part);parent.append(ruby);}};
+  const inline=(parent,from,to)=>{for(const item of segments(text,from,to)){if(item.ruby===undefined){run(parent,item);continue;}const ruby=document.createElement('span');ruby.className='reader-format-ruby';ruby.dataset.ruby=item.ruby;for(const part of item.runs)run(ruby,part);parent.append(ruby);}};
   const lineEnd=start=>{const end=text.indexOf('\n',start);return end<0?text.length:end+1;};
   const blocks=sections.filter(section=>section.heading).map(section=>{const start=chapterOffset(text,section.row,offsets);return {start,stop:lineEnd(start),heading:true};});
-  for(const start of new Set([...aligned.keys(),...styled.keys()]))if(start>=0&&start<text.length&&!blocks.some(block=>block.start===start))blocks.push({start,stop:lineEnd(start)});
+  const headingStarts=new Set(blocks.map(block=>block.start));
+  for(const start of new Set([...aligned.keys(),...styled.keys()]))if(start>=0&&start<text.length&&!headingStarts.has(start))blocks.push({start,stop:lineEnd(start)});
   // Illustrations go after the line they follow; a zero-length "block" places them between lines.
   for(const [at,list] of images)blocks.push({start:Math.min(text.length,at+1),stop:Math.min(text.length,at+1),images:list});
-  for(const [at,list] of tablesByLine(text,local.filter(entry=>entry.from>=0&&entry.from<=text.length)))blocks.push({start:Math.min(text.length,at+1),stop:Math.min(text.length,at+1),tables:list});
+  for(const [at,list] of tablesByLine(text,inserts))blocks.push({start:Math.min(text.length,at+1),stop:Math.min(text.length,at+1),tables:list});
   for(const block of blocks.sort((a,b)=>a.start-b.start||((a.images||a.tables)?-1:1))){
     if(block.start<cursor)continue;inline(fragment,cursor,block.start);
     if(block.tables){for(const entry of block.tables){const host=document.createElement('span');host.className='reader-format-table';host.dataset.tableSrc=entry.src;fragment.append(mountCsvTable(host,entry,loadTable));}cursor=block.start;continue;}

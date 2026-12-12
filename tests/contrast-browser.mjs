@@ -402,25 +402,16 @@ try {
         'terms',
         'chapters',
         'reading',
-        'ai',
         'storage',
         'about',
       ]) {
         await settingsSection(page, id);
-        if (id === 'ai') {
-          await page.locator('[name=aiEnabled]').evaluate(el=>el.click());
-          await page.locator('.ai-consent-dialog[open]').waitFor();
-          await capture(page,profile,'ai-consent',['.ai-consent-dialog'],true);
-          await page.locator('.ai-consent-dialog button[value=agree]').click();
-          await page.locator('.ai-settings-body').waitFor({state:'visible'});
-          await page.locator('#toast').evaluate(el=>el.hidden=true);
-        }
         await capture(
           page,
           profile,
           'settings-' + id,
           ['#dialog'],
-          ['appearance', 'ai'].includes(id),
+          id === 'appearance',
         );
       }
       await closeSettings(page);

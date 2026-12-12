@@ -6,6 +6,9 @@ import {documentProvider,documentSourceProvider} from './document-components.mjs
 export function documentPath(doc){
   return doc.path||doc.name;
 }
+export function canOpenWorkspaceEntry(entry){
+  return !entry.directory&&!!(entry.editable||documentProvider(entry.path)||documentSourceProvider(entry.path));
+}
 export function uniquePath(path,paths){
   if(!paths.has(path))return path;
   const slash=path.lastIndexOf('/'),dot=path.lastIndexOf('.'),stem=dot>slash?path.slice(0,dot):path,ext=dot>slash?path.slice(dot):'';
@@ -108,7 +111,7 @@ export function folderTree(workspace,docs,escape,selected='',sort='name'){
         </button>
         <button class="doc-menu" data-menu="${escape(doc.id)}" title="${t('文件操作')}" aria-label="${say(`${escape(doc.name)} 文件操作`,`File actions for ${escape(doc.name)}`)}">···</button></div>`).join('')
     +(otherGroups.get(prefix)||[]).map(entry=>`<div class="doc-item workspace-other" title="${escape(t(entry.reason||'保留在工作区中'))}">
-        <button class="doc-open" ${(entry.editable||documentProvider(entry.path)||documentSourceProvider(entry.path))?`data-project-file="${escape(entry.path)}"`:"disabled"}>
+        <button class="doc-open" ${canOpenWorkspaceEntry(entry)?`data-project-file="${escape(entry.path)}"`:"disabled"}>
           <span class="doc-info">
             <strong>${escape(entry.name)}</strong>
             <small>${escape(t(entry.reason||'文件'))}</small></span>

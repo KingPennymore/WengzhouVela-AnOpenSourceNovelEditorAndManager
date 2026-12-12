@@ -10,6 +10,7 @@ export class SidebarLayout {
     this.root=document.querySelector('#app');
     this.left=document.querySelector('#library-shell');
     this.right=document.querySelector('#outline-shell');
+    this.fileRow=document.querySelector('.file-rowbar');
     this.current={left:0,right:0,leftWidth:255,rightWidth:270,bottom:80,leftReveal:0,rightReveal:0};
     this.frame=0;
     this.footerHeight=80;
@@ -34,7 +35,7 @@ export class SidebarLayout {
         this.update(false);
       }
     });
-    for(const element of [this.root,document.querySelector('#writing-footer'),document.querySelector('.topbar')])this.geometryObserver.observe(element);
+    for(const element of [this.root,this.fileRow,document.querySelector('#writing-footer'),document.querySelector('.topbar')])this.geometryObserver.observe(element);
     this.motion.addEventListener('change',()=>this.update(false));
     this.update(false);
   }
@@ -88,7 +89,7 @@ export class SidebarLayout {
     return handle;
   }
   readGeometry(){
-    return {width:this.root.clientWidth,height:this.root.clientHeight,footer:document.querySelector('#writing-footer').offsetHeight,top:document.querySelector('.topbar').offsetHeight};
+    return {width:this.root.clientWidth,height:this.root.clientHeight,footer:document.querySelector('#writing-footer').offsetHeight,top:document.querySelector('.topbar').offsetHeight,fileRow:this.fileRow.offsetHeight};
   }
   targets(){
     const geometry=this.geometry??=this.readGeometry(),width=geometry.width;
@@ -104,9 +105,14 @@ export class SidebarLayout {
     const leftWidth=preferred('left',phone?Math.min(180,width*.45):profile==='harmonyos'?282:profile==='windows'?244:260);
     const rightWidth=preferred('right',phone?Math.min(170,width*.42):profile==='harmonyos'?290:260);
     const {footer:height,top}=geometry;
+    // Planning controls can move below pane tabs and headers as the workbench changes.
+    const planningToolbar=phone&&document.body.dataset.planning?this.root.querySelector('#preview .planning-toolbar'):null;
+    const planningBottom=planningToolbar?.getBoundingClientRect().bottom??0;
     if(height>0)this.footerHeight=height;
     this.root.style.setProperty('--footer-height',this.footerHeight+'px');
     this.root.style.setProperty('--shell-top',top+'px');
+    this.root.style.setProperty('--drawer-file-row',geometry.fileRow+'px');
+    this.root.style.setProperty('--drawer-planning-bottom',planningBottom+'px');
     const minimumPaper=phone?Math.min(width,Math.max(160,width*.4)):Math.min(240,Math.max(96,width*.25));
     const budget=Math.max(0,width-minimumPaper);
     const total=(leftOpen?leftWidth:0)+(rightOpen?rightWidth:0);

@@ -7,8 +7,9 @@ import { t } from '../i18n.mjs';
  * @param {Document} document
  * @param {number} width
  * @param {boolean} home
+ * @param {boolean} [workbench]
  */
-export function layoutShell(document, width, home) {
+export function layoutShell(document, width, home, workbench = false) {
   /** @type {HTMLElement | null} */
   let tools = document.getElementById('document-tools');
   /** @type {HTMLElement | null} */
@@ -61,7 +62,14 @@ export function layoutShell(document, width, home) {
     (child) => child instanceof HTMLElement && !child.hidden && child.childElementCount,
   );
   // On narrow screens the tools row is its own full-width line; the view switch stays in the tab bar.
-  const displayHome = wide ? tools : rowbar;
+  const paper = document.getElementById('editor')?.closest('.paper');
+  if (workbench && paper && tools.parentElement !== paper) {
+    paper.insertBefore(tools, document.getElementById('editor'));
+  } else if (!workbench) {
+    const toolsHome = wide ? rowbar : paper;
+    if (toolsHome && tools.parentElement !== toolsHome) toolsHome.append(tools);
+  }
+  const displayHome = wide || workbench ? tools : rowbar;
   if (display && display.parentElement !== displayHome) displayHome.append(display);
   tools.hidden =
     home || (!toolbars && !tools.contains(display)) || (!toolbars && !display?.childElementCount);

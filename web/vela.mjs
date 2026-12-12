@@ -7,6 +7,7 @@ import {documentPath} from './workspace.mjs';
 import {parseV2,effectiveVela,effectiveFileVela,itemId} from './vela-v2.mjs';
 import {parseDocumentVela,sidecarText,readSidecar,resolveSidecar,resolveRecord,sidecarPath,MAX_SIDECAR_CHARS,MAX_VELA_CHARS} from './rich-text.mjs';
 import {createVela} from './vela-v2.mjs';
+import {rewriteWorkbenchPaths} from './workbench-config.mjs';
 export {createVela,createVelaV2,effectiveVela,configStyles} from './vela-v2.mjs';
 export const readable=doc=>['TXT','MD','HTML','CSV','TEX','CODE','PDF','VODT','PLUGIN'].includes(documentKind(doc));
 export const GLOBAL_VELA_PATH='.global.vela';
@@ -271,15 +272,13 @@ export function rewriteVelaFiles(before,after,action,path,destination=''){
           if(!Object.keys(next).length)delete config.positions;
         }
         for(const editor of [config.editor,config.workspaceDefaults?.editor,...Object.values(config.files||{}).map(value=>value.editor)])if(editor?.glossaries)editor.glossaries=editor.glossaries.map(rewrite).filter(path=>path!==null);
-        for(const layer of [config,config.workspaceDefaults,...Object.values(config.files||{})])if(layer?.ai?.targets)for(const [kind,target] of Object.entries(layer.ai.targets)){
-          const next=rewrite(target);if(next===null)delete layer.ai.targets[kind];else layer.ai.targets[kind]=next;
-        }
         for(const [object,key] of [[config.project,'cover'],[config.formats?.latex,'main'],[config.publishing,'changelog']])if(object?.[key]){
           const next=rewrite(object[key]);
           if(next===null)delete object[key];
 
           else object[key]=next;
         }
+        rewriteWorkbenchPaths(config,rewrite,full=>affected(full)&&(action==='move'||copied)?destination+full.slice(path.length):full);
         const records=config.richText?.documents;
         if(records&&action!=='delete'){
           const next={};
@@ -364,20 +363,17 @@ export function positionHome(workspace,doc){
   if(!doc||['VELA','GLY'].includes(documentKind(doc)))return null;
   const project=projectConfig(workspace,doc);
   if(project?.error||project?.warning)return null;
-  if(project&&!project.global&&project.rawConfig?.kind==='workspace')return {doc:project.doc,key:documentPath(doc).slice(project.folder?project.folder.length+1:0)};
-  const global=workspace.documents.find(item=>documentPath(item)===GLOBAL_VELA_PATH);
-  return global?{doc:global,key:documentPath(doc)}:{doc:null,key:documentPath(doc)};
+  if(project&&!project.global&&project.rawConfig?.kind==='workspace'){
+    return {doc:project.doc,key:documentPath(doc).slice(project.folder?project.folder.length+1:0),config:project.rawConfig};
+  }
+  const global=globalConfig(workspace);
+  return {doc:global?.doc||null,key:documentPath(doc),config:global?.config};
 }
 const validPosition=value=>value&&Array.isArray(value.at)&&value.at.length===2&&value.at.every(n=>Number.isInteger(n)&&n>=0)&&value.at[0]>=1&&(value.head===undefined||typeof value.head==='string');
 export function readPosition(workspace,doc){
   const home=positionHome(workspace,doc);
-  if(!home?.doc)return null;
-  try{
-    const value=JSON.parse(home.doc.text).positions?.[home.key];
-    return validPosition(value)?value:null;
-  }catch{
-    return null;
-  }
+  const value=home?.config?.positions?.[home.key];
+  return validPosition(value)?value:null;
 }
 
 /** The position entry for offset `pos` in `text`. */
@@ -421,7 +417,7 @@ export function positionUpdate(workspace,doc,entry,createGlobal){
   if(!target)return null;
   let config;
   try{
-    config=parseVela(target.text);
+    config=home.config??parseVela(target.text);
   }catch{
     return null;
   }
@@ -432,9 +428,9 @@ export function positionUpdate(workspace,doc,entry,createGlobal){
   if(!top)positions[home.key]=entry;
   const keys=Object.keys(positions);
   for(const key of keys.slice(0,Math.max(0,keys.length-MAX_POSITIONS)))delete positions[key];
-  config.positions=positions;
-  if(!keys.length)delete config.positions;
-  return {doc:target,text:velaText(config)};
+  const next={...config,positions};
+  if(!keys.length)delete next.positions;
+  return {doc:target,text:velaText(next)};
 }
 
 /** Stores the format record of the TXT at `path` in the nearest work .vela, creating one in its folder if needed. */

@@ -1,15 +1,22 @@
 plugins { id 'com.android.application' }
 
+def legacyAndroid = providers.gradleProperty('velaLegacyAndroid').map { it == 'true' }.getOrElse(false)
+if (legacyAndroid) layout.buildDirectory.set(layout.projectDirectory.dir('build/legacy'))
+
 android {
     namespace 'me.wenzhou.write'
     compileSdk 36
     buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'me.wenzhou.write'
-        minSdk 26
+        minSdk legacyAndroid ? 24 : 26
         targetSdk 36
         versionCode 1090909
         versionName '0.9.9.9-android.1'
+        if (legacyAndroid) {
+            applicationIdSuffix '.legacy'
+            versionNameSuffix '-legacy'
+        }
         testInstrumentationRunner 'me.wenzhou.write.PortInstrumentation'
     }
     buildTypes {
@@ -25,12 +32,14 @@ android {
         }
     }
     compileOptions {
+        coreLibraryDesugaringEnabled legacyAndroid
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
 
 dependencies {
+    if (legacyAndroid) coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'androidx.core:core:1.16.0'
 }

@@ -391,10 +391,36 @@ export function reorderCsvRows(model,order){
     })
   );
 }
+// Parsed models are immutable. Keep the most recent layouts available to pane mounts
+// without retaining every table a long-lived workspace has opened.
+const recentModels=[];
+function cachedModel(source,delimiter){
+  const index=recentModels.findIndex(model=>model.source===source&&model.delimiter===delimiter);
+  if(index<0)return;
+  const [model]=recentModels.splice(index,1);
+  recentModels.unshift(model);
+  return model;
+}
+export function rememberCsvModel(model){
+  if(!model||model.error)return model;
+  const index=recentModels.findIndex(item=>item.source===model.source&&item.delimiter===model.delimiter);
+  if(index>=0)recentModels.splice(index,1);
+  recentModels.unshift(model);
+  let bytes=0,cells=0,kept=0;
+  for(const entry of recentModels){
+    bytes+=entry.bytes;cells+=entry.cells;
+    if(kept&& (kept>=4||bytes>MAX_TEXT_BYTES||cells>MAX_CSV_CELLS))break;
+    kept++;
+  }
+  recentModels.length=kept;
+  return model;
+}
 export class CsvParser {
   async parse(source,delimiter){
-    if(source.length<262144||typeof Worker==='undefined')return parseCsvModel(source,delimiter);
     if(this.resolve)this.cancel();
+    const cached=cachedModel(source,delimiter);
+    if(cached)return cached;
+    if(source.length<262144||typeof Worker==='undefined')return rememberCsvModel(parseCsvModel(source,delimiter));
     if(!this.worker){
       const url=URL.createObjectURL(
         new Blob(
@@ -412,7 +438,7 @@ export class CsvParser {
       this.worker.onmessage=e=>{
         const resolve=this.resolve;
         this.resolve=this.reject=null;
-        resolve?.(e.data);
+        resolve?.(rememberCsvModel(e.data));
       };
       this.worker.onerror=e=>{
         const reject=this.reject;

@@ -34,6 +34,7 @@ try{
  await p.locator('[data-tool=draw]').click();await p.mouse.move(box.x+500,box.y+300);await p.mouse.down();await p.mouse.move(box.x+540,box.y+320);await p.mouse.move(box.x+580,box.y+340);
  await canvas.evaluate(c=>c.dispatchEvent(new PointerEvent('pointercancel',{pointerId:1,bubbles:true})));await p.mouse.up();await settle();
  assert.deepEqual(await p.evaluate(()=>[...document.querySelectorAll('*')].find(e=>e.mapHistoryDepth).mapHistoryDepth()),{undo:3,redo:1},'a cancelled stroke records nothing');
- await canvas.click({position:{x:900,y:600}});await settle();assert.equal(Object.keys((await state()).cells).filter(key=>!ranged.cells[key]).length,1,'a cancelled stroke leaves no cells behind');
+ const liveBox=await canvas.boundingBox();
+ await canvas.click({position:{x:liveBox.width*.75,y:liveBox.height*.8}});await settle();assert.equal(Object.keys((await state()).cells).filter(key=>!ranged.cells[key]).length,1,'a cancelled stroke leaves no cells behind');
  assert.deepEqual(errors,[]);console.log('PASS 笔刷绘制/擦除/取消与绘制范围的部分快照撤销重做（含填充）');
 }finally{await browser.close();await server?.close?.();}

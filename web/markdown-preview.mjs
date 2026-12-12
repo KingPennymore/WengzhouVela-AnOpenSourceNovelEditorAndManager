@@ -3,11 +3,22 @@ import DOMPurify from 'dompurify';
 import {markdownMath} from './latex.mjs';
 import {taskLists,relativeResource} from './markdown-tools.mjs';
 import {guideIconImage} from './guide-icons.mjs';
-import {t,say} from './i18n.mjs';
+import {t,say,getLanguage} from './i18n.mjs';
 import {escapeHtml as esc} from './text-utils.mjs';
+import {createPreviewCache} from './preview-cache.mjs';
 
 export const sanitize=DOMPurify.sanitize;
 export const md=new MarkdownIt({html:false,linkify:false,breaks:true});
+const previewCache=createPreviewCache();
+export function renderMarkdownPreview(text,path=''){
+  return previewCache(getLanguage()+'\0'+path,text,source=>{
+    const value=sanitize(md.render(source,{path}),{
+      FORBID_TAGS:['iframe','form','input','button','video','audio','style'],
+      FORBID_ATTR:['style','contenteditable'],
+    });
+    return {value,units:value.length};
+  });
+}
 // Local previews do not fetch remote images or open links inside the privileged WebView.
 md.use(taskLists);md.use(markdownMath);
 md.renderer.rules.image=(tokens,i,_options,env)=>{

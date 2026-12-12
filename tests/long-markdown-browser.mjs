@@ -100,4 +100,20 @@ try{
   assert.deepEqual(held.errors,[]);
   await held.page.close();
   console.log('PASS stale Worker response invalidation and crossing below threshold');
+
+  const split=await open('real',true);
+  await split.page.locator('[data-workbench-add]').click();
+  await split.page.locator('[data-writing-picker-file="短篇.md"]').click();
+  await split.page.waitForFunction(()=>document.querySelector('#current-name').textContent==='短篇.md'&&
+    markdownWorkers.some(worker=>!worker.terminated&&worker.last?.slices?.length));
+  const mirrorHeading=split.page.locator('.writing-window-mirror .cm-line').filter({hasText:heading}).first().locator('span').last();
+  await mirrorHeading.waitFor();
+  assert.deepEqual(await mirrorHeading.evaluate(node=>({color:getComputedStyle(node).color,fontWeight:getComputedStyle(node).fontWeight})),normal);
+  const mirrorToggle=await editorSettings(split.page);
+  await mirrorToggle.setChecked(false,{force:true});
+  await closeSettings(split.page);
+  await split.page.waitForFunction(()=>markdownWorkers.every(worker=>worker.terminated));
+  assert.deepEqual(split.errors,[]);
+  await split.page.close();
+  console.log('PASS inactive Markdown pane shares the viewport mode and releases its Worker when disabled');
 }finally{await browser.close();}

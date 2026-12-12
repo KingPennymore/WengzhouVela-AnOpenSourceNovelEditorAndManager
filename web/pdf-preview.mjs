@@ -4,8 +4,10 @@ import {t} from './i18n.mjs';
 import {mountTexComponents} from './tex-component-view.mjs';
 import {plainTexLine,findInPages,findSourceLine} from './latex-sync.mjs';
 import {canvasDensity,pdfPageSizes} from './pdf-rendering.mjs';
+import {createPdfTextCache} from './pdf-text-cache.mjs';
 import {escapeHtml as escape,MB} from './text-utils.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdf/pdf.worker.mjs',location.href).href;
+const pageText=createPdfTextCache();
 const storage={get:key=>{
   try{
     return localStorage.getItem(key);
@@ -55,7 +57,7 @@ export class PdfPreview {
   get continuous(){
     return !this.reading;
   }
-  mount(root,doc,{reading=false,onReady}={}){
+  mount(root,doc,{reading=false,onReady,autoCompile=true}={}){
 
     // Re-rendering the same preview (split view, file refresh) keeps the PDF; an edit only arms auto-compile.
     if(this.root===root&&this.doc?.id===doc.id&&this.reading===reading&&root.querySelector(':scope>.tex-tools')){
@@ -77,7 +79,7 @@ export class PdfPreview {
     this.pdf=null;
     this.renderEpoch=0;
     this.slots=[];
-    const isPdf=/\.pdf$/i.test(doc.name),auto=storage.get('vela.tex.autoCompile')==='1';
+    const isPdf=/\.pdf$/i.test(doc.name),auto=autoCompile&&storage.get('vela.tex.autoCompile')==='1';
     root.classList.add('tex-pdf');
     root.classList.toggle('tex-continuous',this.continuous);
     root.innerHTML=(`<div class="tex-tools" role="toolbar" aria-label="${t('排版工具')}">
@@ -204,20 +206,22 @@ export class PdfPreview {
   async texts(){
     if(this.pageTexts)return this.pageTexts;
     const pdf=this.pdf,texts=[];
+    if(!pdf)return texts;
     for(let number=1;number<=pdf.numPages;number++){
-      const content=await (await pdf.getPage(number)).getTextContent();
-      texts.push(content.items.map(item=>item.str||'').join(''));
+      texts.push((await pageText(pdf,number)).compact);
       if(number%5===0)await new Promise(resolve=>setTimeout(resolve,0));
       if(pdf!==this.pdf)return [];
     }
     return this.pageTexts=texts;
   }
   async search(query){
-    const epoch=this.searchEpoch=(this.searchEpoch||0)+1,results=[];
-    for(let number=1;number<=this.pdf.numPages;number++){
-      if(epoch!==this.searchEpoch)return [];
-      const page=await this.pdf.getPage(number),content=await page.getTextContent(),text=content.items.map(item=>item.str||'').join(' ');
-      if(text.toLocaleLowerCase().includes(query.toLocaleLowerCase()))results.push({pdfPage:number,quote:query});
+    const epoch=this.searchEpoch=(this.searchEpoch||0)+1,results=[],pdf=this.pdf,needle=query.toLocaleLowerCase();
+    if(!pdf)return results;
+    for(let number=1;number<=pdf.numPages;number++){
+      if(epoch!==this.searchEpoch||pdf!==this.pdf)return [];
+      const {search}=await pageText(pdf,number);
+      if(epoch!==this.searchEpoch||pdf!==this.pdf)return [];
+      if(search.includes(needle))results.push({pdfPage:number,quote:query});
       if(results.length>=200)break;
       if(number%5===0)await new Promise(resolve=>setTimeout(resolve,0));
     }

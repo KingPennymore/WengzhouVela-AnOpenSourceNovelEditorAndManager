@@ -44,33 +44,29 @@ export function fileName(value) {
   if (!name || /[\\/\x00-\x1f]/.test(name) || name.length > 160) throw new Error(t('请输入有效文件名（不含斜杠，最多 160 字符）。'));
   return /\.[^.]+$/.test(name) ? name : name + '.md';
 }
+const extensionsByKind={
+  OUTLINE:'process pcs',
+  MAP:'velamap vlmp',
+  VODT:'velaodt vodt fodt fods fodp fodg',
+  GLY:'gly glossary',
+  VELA:'vela',
+  CSV:'csv tsv',
+  HTML:'htm html',
+  MD:'md markdown mdown mkd',
+  TEX:'tex latex ltx',
+  CODE:'js jsx mjs cjs ts tsx py pyw css scss sass less json json5 jsonl xml svg yaml yml toml ini conf cfg sh bash zsh java c cpp cc h hpp cs rs go kt kts sql php rb lua diff patch bib r swift vue svelte dockerfile',
+};
+const kindByExtension=new Map(Object.entries(extensionsByKind).flatMap(([kind,extensions])=>extensions.split(' ').map(extension=>[extension,kind])));
+const namedCodeFiles=new Set(['dockerfile','makefile','cmakelists.txt']);
+const explicitDocumentKinds=new Set([...Object.keys(extensionsByKind),'TXT','PLUGIN']);
 export function fileKind(name) {
-  return /\.(process|pcs)$/i.test(name)
-    ?'OUTLINE'
-    :/\.(velamap|vlmp)$/i.test(name)
-    ?'MAP'
-    :/\.(velaodt|vodt|fodt|fods|fodp|fodg)$/i.test(name)
-    ?'VODT'
-    :/\.(gly|glossary)$/i.test(name)
-    ?'GLY'
-    :/\.vela$/i.test(name)
-    ?'VELA'
-    :/\.(csv|tsv)$/i.test(name)
-    ?'CSV'
-    :/\.html?$/i.test(name)
-    ?'HTML'
-    :/\.(md|markdown|mdown|mkd)$/i.test(name)
-    ?'MD'
-    :/\.(tex|latex|ltx)$/i.test(name)
-    ?'TEX'
-    :/\.(js|jsx|mjs|cjs|ts|tsx|py|pyw|css|scss|sass|less|json|json5|jsonl|xml|svg|yaml|yml|toml|ini|conf|cfg|sh|bash|zsh|java|c|cpp|cc|h|hpp|cs|rs|go|kt|kts|sql|php|rb|lua|diff|patch|bib|r|swift|vue|svelte|dockerfile)$/i.test(name)||/^(Dockerfile|Makefile|CMakeLists\.txt)$/i.test(name)
-    ?'CODE'
-    :'TXT';
+  const lower=String(name).toLowerCase(),dot=lower.lastIndexOf('.');
+  return (dot>=0?kindByExtension.get(lower.slice(dot+1)):null) || (namedCodeFiles.has(lower)?'CODE':'TXT');
 }
 export function documentKind(doc){
   return /\.pdf$/i.test(doc?.name||'')||doc?.kind==='PDF'
     ?'PDF'
-    :['TXT','MD','HTML','CSV','VELA','GLY','TEX','CODE','VODT','OUTLINE','MAP','PLUGIN'].includes(doc?.kind)
+    :explicitDocumentKinds.has(doc?.kind)
     ?doc.kind
     :documentSourceProvider(doc?.name||'')&&!/\.(velaodt|vodt|fodt|fods|fodp|fodg)$/i.test(doc?.name||'')?'PLUGIN':fileKind(doc?.name||'');
 }

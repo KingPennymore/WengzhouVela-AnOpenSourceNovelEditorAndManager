@@ -6,7 +6,7 @@ export function renderVelaEditor({root,doc,workspace,escape:esc,onSave,onOpenPat
   root.className='vela-preview';
   let config;try{config=parseVela(doc.text);}catch(error){root.innerHTML=`<section class="vela-config-error" role="alert"><p class="error">${esc(error.message)}</p><p>${t('配置无效，请切换源码修复。')}</p>${workspace.configLastGood?.[doc.id]?`<p>${t('阅读与编辑仍使用上一次有效配置。')}</p><button class="ui-button ui-button--secondary" id="restore-valid-config">${t('恢复上次有效配置')}</button>`:''}</section>`;const restore=root.querySelector('#restore-valid-config');if(restore)restore.onclick=()=>onSave(workspace.configLastGood[doc.id]);return;}
   if(config.kind==='document'){renderSidecar(root,config,esc);return;}
-  renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,onManageStyles});
+  renderVelaV2({root,doc,workspace,escape:esc,onSave,onOpenPath,onManageStyles,config});
 }
 /** A 0.9.7 format sidecar (kind: document); its formats move into the work's .vela when the TXT is next saved. */
 function renderSidecar(root,config,esc){

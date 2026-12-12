@@ -97,6 +97,12 @@ Remove-Item Env:VELA_BUILD_FLAVOR
 
 轻量构建同时生成 `dist/tex-components/Vela-TeX-0.1.1.zip`，一个包含引擎和中文支持的组件包（约 77 MiB，上限 96 MiB）。可在“更多 → 插件与组件”中在线下载，或用“从 ZIP 安装”导入；LaTeX 预览的“管理排版组件”打开同一列表，装好后可完全离线编译。旧版分开的两个 ZIP 仍可导入。不会在后台自动下载，不将原始组件包写入当前文稿。组件在后台解压，逐文件检查内置清单的大小和 SHA-256，校验通过后按包原子保存；错误包不会替换现有组件。
 
+### Android 7 兼容性试验
+
+`node scripts/build-android.mjs --legacy --lite` 构建独立试验 APK。试验包使用 `me.wenzhou.write.legacy`，最低 API 24（Android 7.0），仍需 Chromium 105 或更高版本的系统 WebView。API 24/25 依赖 Google Maven 的 NIO 核心库脱糖支持，保留原有的文件事务、路径检查及密钥存储逻辑。标准构建维持 API 26。
+
+试验包输出到 `dist/`，文件名包含 `-lite-legacy-release-unsigned.apk`。构建产物可用 `aapt dump badging` 核对包名和最低 API，实验安装应使用隔离测试设备及测试签名。API 24/25 原生运行仍需在适配 WebView 的设备上验证。
+
 安装组件后数据保存在应用自己的浏览器存储中，卸载应用或清除应用数据会移除它们。完整版与轻量版功能差别仅在 TeX 是否预装；轻量版并不减少编译时 TeX 引擎自身所需内存。
 
 `npm run verify:lite` 自动构建轻量版并运行共享回归及组件导入、离线中文编译检查。也可先构建轻量版，再运行 `node tests/tex-lite-browser.mjs` 可检查缺少组件提示、分别导入、重启保留、离线中文 PDF 编译与渲染。返回完整版时重新执行 `npm run build`；不要在不同构建版本之间并行执行打包，以免共享资源互相覆盖。

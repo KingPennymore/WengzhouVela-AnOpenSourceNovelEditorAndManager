@@ -6,7 +6,7 @@ import {startSourceAppServer} from './source-app-server.mjs';
 import {openRecentFile} from './start-page-helper.mjs';
 import {buildRecord} from '../web/rich-text.mjs';
 
-// The .vela editor shows the work configuration and the TXT formats as two pages of one file: format records per
+// The .vela editor shows the work configuration, the TXT formats and the workbench as pages of one file: format records per
 // TXT (with missing files marked and removable), styles, the format-tools switch, and an automatic reading list.
 // On a phone the pages and the style panel use full-width controls.
 const server=await startSourceAppServer();
@@ -27,8 +27,8 @@ async function open(viewport){
 }
 try{
   const page=await open({width:1280,height:800});
-  await check('the .vela editor has a configuration page and a TXT format page',async()=>{
-    assert.deepEqual(await page.locator('[data-vela-page]').allTextContents(),['作品配置','TXT 格式']);
+  await check('the .vela editor has configuration, TXT format and workbench pages',async()=>{
+    assert.deepEqual(await page.locator('[data-vela-page]').allTextContents(),['作品配置','TXT 格式','工作台']);
     assert.equal(await page.locator('[data-page="config"]').isVisible(),true);assert.equal(await page.locator('[data-page="format"]').isHidden(),true);
     await page.locator('[data-vela-page="format"]').click();assert.equal(await page.locator('[data-page="config"]').isHidden(),true);
     assert.match(await page.locator('.vela-config-mark').textContent(),/v3/);
@@ -59,6 +59,45 @@ try{
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.cm-content .vela-format-strong')].map(node=>node.textContent)),['林舟']);
   });
   await page.context().close();
+
+  const workbench=await open({width:1280,height:800});
+  await check('workbench controls save a group, startup preset and shortcut into the same .vela',async()=>{
+    await workbench.locator('[data-vela-page="workbench"]').click();
+    const field=name=>workbench.locator(`#vela-form [data-workbench-${name}]`);
+    await field('new-group').fill('reference');
+    await field('file').selectOption('笔记.txt');
+    await field('add-page').click();
+    await workbench.locator('[data-workbench-slot=leading]').selectOption('reference');
+    await field('gesture').check();
+    await field('preset-name').fill('Notes');
+    await field('preset-layout').selectOption('grid');
+    await field('preset-group').selectOption('reference');
+    await field('add-preset').click();
+    const key=await field('bind-preset').inputValue();
+    assert.ok(key.startsWith('preset-'));
+    await field('startup').selectOption(key);
+    await field('binding').fill('Mod+Alt+2');
+    await field('add-binding').click();
+    await workbench.locator('[data-vela-save]').click();
+    await workbench.waitForFunction(()=>{
+      const file=JSON.parse(localStorage.getItem('wenzhou.workspace')).documents.find(doc=>doc.id==='config');
+      return !!JSON.parse(file.text).extensions?.['vela.workbench']?.bindings?.['Mod+Alt+2'];
+    });
+    const saved=await velaOf(workbench),data=saved.extensions['vela.workbench'];
+    assert.equal(data.pageGroups.reference[0].path,'笔记.txt');
+    assert.equal(data.presets[key].panes[0].pages[0].path,'笔记.txt');
+    assert.equal(data.presets[key].layout,'grid');
+    assert.equal(data.quickSlots.leading,'reference');
+    assert.equal(data.gestures.enabled,true);
+    assert.equal(data.startup.preset,key);
+    assert.equal(data.bindings['Mod+Alt+2'].preset,key);
+    assert.ok(saved.richText.documents['正文.txt']);
+    await field('source').fill(JSON.stringify({...data,quickSlots:{leading:'missing'}}));
+    await workbench.locator('[data-vela-save]').click();
+    await workbench.locator('#vela-error').filter({hasText:'quickSlots.leading'}).waitFor();
+    assert.deepEqual((await velaOf(workbench)).extensions['vela.workbench'],data);
+  });
+  await workbench.context().close();
 
   const phone=await open({width:375,height:812});
   await check('on a phone the page switch spans the width and the style panel is a bottom sheet',async()=>{

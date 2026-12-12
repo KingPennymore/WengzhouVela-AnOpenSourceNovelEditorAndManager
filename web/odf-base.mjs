@@ -1,9 +1,11 @@
 import {t} from './i18n.mjs';
 import {textBytes,MB} from './text-utils.mjs';
+import {createPreviewCache} from './preview-cache.mjs';
 
 // Core fallback contains no renderer, image pipeline or ZIP converter.
 export const OFFICE_NS='urn:oasis:names:tc:opendocument:xmlns:office:1.0';
 export const TEXT_NS='urn:oasis:names:tc:opendocument:xmlns:text:1.0';
+const flatTextCache=createPreviewCache();
 export function parseFlatOdf(source){
   if(typeof source!=='string'||textBytes(source)>8*MB)throw Error(t('文档超过 8 MB。'));
   if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error(t('不允许 XML 外部实体或 DTD。'));
@@ -18,7 +20,7 @@ export function parseFlatOdf(source){
   }
   return xml;
 }
-export function flatOdfText(source){
+function extractFlatOdfText(source){
   const xml=parseFlatOdf(source),body=xml.getElementsByTagNameNS(OFFICE_NS,'body')[0];
 
   const visit=n=>{
@@ -33,7 +35,19 @@ export function flatOdfText(source){
     return [...n.childNodes].map(visit).join('');
   };
 
-  return [...body.getElementsByTagNameNS(TEXT_NS,'p'),...body.getElementsByTagNameNS(TEXT_NS,'h')].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1).map(visit).join('\n');
+  const paragraphs=[];
+  const walker=xml.createTreeWalker(body,NodeFilter.SHOW_ELEMENT);
+  for(let node=walker.nextNode();node;node=walker.nextNode()){
+    if(node.namespaceURI===TEXT_NS&&(node.localName==='p'||node.localName==='h'))paragraphs.push(visit(node));
+  }
+  return paragraphs.join('\n');
+}
+export function flatOdfText(source){
+  if(typeof source!=='string')return extractFlatOdfText(source);
+  return flatTextCache('odf',source,text=>{
+    const value=extractFlatOdfText(text);
+    return {value,units:value.length};
+  });
 }
 export const NS={draw:'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0',svg:'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0',office:'urn:oasis:names:tc:opendocument:xmlns:office:1.0',text:'urn:oasis:names:tc:opendocument:xmlns:text:1.0',style:'urn:oasis:names:tc:opendocument:xmlns:style:1.0',fo:'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0',table:'urn:oasis:names:tc:opendocument:xmlns:table:1.0',xlink:'http://www.w3.org/1999/xlink',vela:'urn:wenzhou:velaodt:1'};
 const mime='application/vnd.oasis.opendocument.text';
